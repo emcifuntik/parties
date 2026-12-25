@@ -14,8 +14,10 @@ use common::Harness;
 use lurq::app::events::MouseButton;
 use parties_ui::{
     Command,
-    fixtures::{self, Pictures, ROOM_GENERAL, ROOM_LATE_NIGHT, ROOM_QUIET_FOCUS},
-    model::{MoveRefusal, MoveUnderWay, PartyId, PartySettingsPage, ShellState, View},
+    fixtures::{
+        self, ATTACHMENT_SCOREBOARD, Pictures, ROOM_GENERAL, ROOM_LATE_NIGHT, ROOM_QUIET_FOCUS,
+    },
+    model::{CenterView, MoveRefusal, MoveUnderWay, PartyId, PartySettingsPage, ShellState, View},
     theme::metrics::{WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH},
 };
 use window::*;
@@ -208,7 +210,7 @@ fn whoever_cannot_be_moved_is_not_held() {
 #[test]
 fn a_hold_that_ended_moves_nobody() {
     type Ends = fn(&mut Window);
-    let ends: [(&str, Ends); 12] = [
+    let ends: [(&str, Ends); 14] = [
         ("Escape", |window| window.shell.key("Escape")),
         ("the right button", |window| {
             let (x, y) = window.middle("room-2");
@@ -265,6 +267,30 @@ fn a_hold_that_ended_moves_nobody() {
         ("Settings", |window| window.shows(View::Settings)),
         ("another party", |window| {
             window.shows(View::Party(PartyId(2)));
+        }),
+        ("the stream fills the window", |window| {
+            window.changes(|state| {
+                state.center = CenterView::Room;
+                state.stream_view = fixtures::glass_stream(&Pictures::none()).stream_view;
+            });
+            // A stream in the window, or in one of its own, leaves the rooms.
+            window.shell.model.dispatch(Command::PopOutStream);
+            window.shell.pass();
+            window.shell.model.dispatch(Command::ReturnStream);
+            window.shell.pass();
+            assert!(window.holds());
+            window
+                .shell
+                .model
+                .dispatch(Command::SetStreamFullscreen(true));
+            window.shell.pass();
+            assert!(!window.shell.exists("room-2"));
+        }),
+        ("a picture in full", |window| {
+            let picture = Command::OpenPicture(ATTACHMENT_SCOREBOARD);
+            window.shell.model.dispatch(picture);
+            window.shell.pass();
+            assert!(window.shell.exists("picture-viewer"));
         }),
         ("the way back", |window| {
             let (x, y) = window.middle("room-2");

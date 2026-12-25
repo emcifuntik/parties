@@ -2202,10 +2202,11 @@ keyboard and sends the same command.
   that nothing under it does. `view_model::holding` has the state. Escape,
   the right button, a window that loses the keyboard, a pointer that leaves
   the view (nobody would hear that the button went up), a member who leaves,
-  goes to another room or can no longer be moved, a lost connection and a
+  goes to another room or can no longer be moved, a lost connection, a
   window that goes to another view, to another party or to the settings of
-  this one end the hold, and what the pointer does until the button is up does
-  nothing. A press that became a hold is neither a click nor the first press
+  this one, a stream that fills the window and a picture that opens at its
+  full size end the hold, and what the pointer does until the button is up
+  does nothing. A press that became a hold is neither a click nor the first press
   of a double click.
 - **Where the pointer is** is heard by the layer that follows it alone
   (`components::member_hold`); a room is told only when its own look changes.

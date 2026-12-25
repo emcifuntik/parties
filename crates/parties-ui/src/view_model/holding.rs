@@ -31,7 +31,9 @@ use lurq::{
 use super::{ShellModel, set_if_changed};
 use crate::{
     commands::{AdminCommand, Command},
-    model::{Avatar, MemberMoves, Movable, MoveRefusal, RoomId, UserId, View, VoiceRoom},
+    model::{
+        Avatar, MemberMoves, Movable, MoveRefusal, RoomId, StreamView, UserId, View, VoiceRoom,
+    },
 };
 
 /// How far the pointer goes from where the button went down before the press
@@ -49,6 +51,18 @@ const LONGEST_STEP: f32 = 0.05;
 /// How long after a change of the rooms what is under the pointer is worked
 /// out anew, in seconds: rows that leave give their place back for less.
 const ROOMS_SETTLE: f32 = 0.5;
+
+/// What the window shows, as far as a hold is about it: the view, and what
+/// may take the place of the rooms in it or cover them.
+#[derive(Clone, Copy, PartialEq)]
+struct PlaceShown {
+    view: View,
+    party_settings: bool,
+    /// The watched stream is all the window draws.
+    stream_fullscreen: bool,
+    /// A picture of a message is looked at, over the view.
+    picture_viewer: bool,
+}
 
 /// Somebody the pointer holds.
 #[derive(Clone, Debug, PartialEq)]
@@ -184,9 +198,8 @@ pub(super) struct Holding {
     over: Signal<Option<Over>>,
     /// Only the layer that follows the pointer reads it.
     pointer: Signal<(f32, f32)>,
-    /// What the window showed as the press began: a view, and whether the
-    /// settings of the party were in the place of its rooms.
-    shown: Mutex<Option<(View, bool)>>,
+    /// What the window showed as the press began.
+    shown: Mutex<Option<PlaceShown>>,
     /// The last press on a row began a hold, which may have ended since: it
     /// is no click any more.
     spent: AtomicBool,
@@ -356,13 +369,18 @@ impl ShellModel {
         !event.from_keyboard && self.inner.holding.spent.load(Ordering::Relaxed)
     }
 
-    /// What the window shows, as far as a hold is about it.
-    fn place_shown(&self) -> (View, bool) {
+    /// Follows nothing.
+    fn place_shown(&self) -> PlaceShown {
         let signals = &self.inner.signals;
-        (
-            signals.switcher.with_untracked(|switcher| switcher.view),
-            signals.party_settings.with_untracked(Option::is_some),
-        )
+        let fills = |view: &StreamView| view.fullscreen;
+        PlaceShown {
+            view: signals.switcher.with_untracked(|switcher| switcher.view),
+            party_settings: signals.party_settings.with_untracked(Option::is_some),
+            stream_fullscreen: signals
+                .stream_view
+                .with_untracked(|view| view.as_ref().is_some_and(fills)),
+            picture_viewer: self.inner.chat_pictures.viewer_open_untracked(),
+        }
     }
 
     /// Takes who can be taken to another room now, once the window has the
