@@ -106,7 +106,6 @@
 1101 0 crates/parties-encdec/src/backends/openh264.rs
 843 0 crates/parties-encdec/src/backends/video_toolbox/decoder.rs
 821 0 crates/parties-encdec/src/backends/video_toolbox/encoder.rs
-814 0 crates/parties-encdec/src/frame.rs
 736 0 crates/parties-encdec/tests/decoder_memory.rs
 700 0 crates/parties-encdec/tests/media_foundation.rs
 1012 0 crates/parties-encdec/tests/registry.rs
@@ -229,14 +228,13 @@
 832 0 crates/parties-ui/src/live/route/devices_tests.rs
 887 0 crates/parties-ui/src/live/route/key_tests.rs
 629 0 crates/parties-ui/src/live/route/lookup_tests.rs
-1790 0 crates/parties-ui/src/live/route/mod.rs
+1787 0 crates/parties-ui/src/live/route/mod.rs
 784 0 crates/parties-ui/src/live/route/settle.rs
 4129 0 crates/parties-ui/src/live/route/tests.rs
 3327 0 crates/parties-ui/src/live/route/video_tests.rs
 1640 0 crates/parties-ui/src/live/route/video.rs
 1080 0 crates/parties-ui/src/live/source.rs
 1119 0 crates/parties-ui/src/live/text.rs
-976 0 crates/parties-ui/src/live/video.rs
 728 0 crates/parties-ui/src/live/view.rs
 0 1 crates/parties-ui/src/mcp/frames.rs
 1045 0 crates/parties-ui/src/mcp/sheet.rs
@@ -261,7 +259,7 @@
 808 0 crates/parties-video/src/encoder_probe.rs
 782 0 crates/parties-video/src/pacing.rs
 841 0 crates/parties-video/src/preview.rs
-1516 0 crates/parties-video/src/receive/mod.rs
+1502 0 crates/parties-video/src/receive/mod.rs
 935 0 crates/parties-video/src/receive/sound_sync.rs
 1401 0 crates/parties-video/src/send.rs
 774 0 crates/parties-video/src/source/windows/preview.rs

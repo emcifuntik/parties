@@ -15,6 +15,7 @@
 //! | [`choices`] | A question the system puts on the screen, and who waits for its answer |
 //! | [`copies`] | The copies of the files the user chose |
 //! | [`downloads`] | The place of a file that is saved |
+//! | `drawn_buffers` | The pictures of the decoders of the phone in the window, without a copy; on Android alone |
 //! | [`file_names`] | The names files get on the phone |
 //! | [`files`] | What the window asks of the files of the phone |
 //! | `java` | The way to the library's own Java, on Android alone |
@@ -44,6 +45,8 @@ pub mod call_state;
 pub mod choices;
 pub mod copies;
 pub mod downloads;
+#[cfg(target_os = "android")]
+mod drawn_buffers;
 pub mod file_names;
 pub mod files;
 #[cfg(target_os = "android")]

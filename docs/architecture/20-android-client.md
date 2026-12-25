@@ -18,7 +18,8 @@
 
 - The engine builds for Android with its C code and without a change; 183 of its tests pass in the emulator, a real server among them.
 - lurq as published does not support Android. What it lacked is a shell for the system, not a renderer or a layout. We wrote it, and
-  lurq's author takes it as experimental (section 3); until it is merged we build on a fork.
+  lurq's author took it as experimental (section 3). It is in lurq since 0.86.0, and Parties is on 0.87.0. The Android client builds on
+  a fork still, for what section 3 names as not merged.
 - Our window opens, draws, turns, comes back from the background and takes text and emoji from a software keyboard in the emulator, on a
   patched lurq and winit.
 - The phone layout is one for both phones and belongs to the iOS work ([18](18-ios-client.md)).
@@ -32,7 +33,7 @@
 | `parties-transport` | Checked. `ring` has assembly for this target (builds with the NDK); connections, media and trust run | Nothing seen so far. Wi-Fi to mobile data during a call: run, without a reconnect ([spike 012](../spikes/012-android-voice-in-the-background.md)) |
 | `parties-store` | Checked; SQLite is bundled. `OsKeystore` puts the identity key into a file sealed with a key of Android's Keystore, through `android-native-keyring-store`, a crate of the project we use on Windows and macOS; it reaches Java by itself. Run: a second start signs in with the identity of the first | The crate does not say when the system could not write the file (seen), so a full disk may lose a new identity key without a word. If its very first write fails, the next run finds a key without the file's configuration, and the keystore does not open until the application's data is cleared (read in its source) |
 | `parties-audio` | A backend of our own on AAudio, through the crate `ndk` (`device/aaudio_backend.rs`). Run: a room is heard and the microphone reaches it. The one of `cpal` asks for neither the voice preset nor the voice usage (seen), so the system's echo cancellation would stay off; `cpal` is not built for Android. Section 4. A telephone call interrupts a room and it comes back: run | AAudio's own count of underruns is not read; what our ring lacked is counted, as everywhere |
-| `parties-encdec` | `Platform::Android`: MediaCodec decodes H.264, H.265 and AV1 as far as the phone has them in hardware, then H.264 and AV1 on the processor. Run: the pictures are those of the software decoders. Section 4, "Watching" | A phone. Encoding with MediaCodec, which only the camera and the screen need |
+| `parties-encdec` | `Platform::Android`: MediaCodec decodes H.264, H.265 and AV1 as far as the phone has them in hardware, then H.264 and AV1 on the processor. Its pictures are in hardware buffers where the window draws those, in memory otherwise. Run: they are those of the software decoders. Section 4, "Watching" | A phone. Encoding with MediaCodec, which only the camera and the screen need |
 | `parties-video` | Checked; pipelines and test patterns | The camera, and the screen through MediaProjection |
 | `parties-core` | Checked. `PlatformServices` has a seam for the keystore, the devices and the video (seen) | In `apps/parties-android` the keystore, the sound and the decoders of the phone are connected; what is shared is the test pattern of the engine, and the layout offers no share. The interface sounds (`cues`) are not played |
 | `parties-ui` | Builds with its window, on the fork of lurq (section 4); `window::run_in` opens it in an activity, with `StartOptions::form` a phone's | The pages of the phone layout that are still empty |
@@ -57,7 +58,7 @@ What lurq needs, from the trial and from its source:
 | Clipboard, links, files and photos | Not in lurq's shell. The client has them by itself, through Java (section 4); lurq takes the clipboard from it |
 | Haptics, the settings of the system | Not written; each is a call into Java |
 | The window opened again while the process lives | With winit as published the application hangs once Android ends its activity, on the Back button for one. Three lines in winit mend it; run. The patch is not carried: the Back key goes to the application, and where Android ends the activity we close the window ourselves and then end the process (section 4; run) |
-| Pictures of a hardware decoder without a copy | lurq shares textures by handle on Windows and Apple only (seen). Through memory it works on every system; an `AHardwareBuffer` in Vulkan comes after it |
+| Pictures of a hardware decoder without a copy | lurq 0.87.0 shares textures by handle on Windows and Apple only (seen). Our fork has `AHardwareBuffer` in Vulkan. The client uses it where lurq says that it draws them, and memory otherwise |
 | Screen readers | Nothing in lurq for Android, as on iOS |
 
 The choices:
@@ -73,11 +74,13 @@ The emulator shows all three. **Decided by the owner (2026-12-23): the support g
 is. lurq's author reviewed them the same day and takes Android, as experimental ([his
 answer](https://github.com/ivanzaida/lurq/pull/429)).
 
-| Pull request to lurq, opened on 2026-12-23 | What it has |
+| Pull request to lurq | What it has |
 |---|---|
-| ivanzaida/lurq#428: emoji kept as graphs of shapes | For every system, with tests; it stands by itself |
+| ivanzaida/lurq#428: emoji kept as graphs of shapes, **merged** | For every system, with tests; it stands by itself |
 | ivanzaida/lurq#429: a window in an activity of Android, **merged on 2026-12-23** | Start, surface, safe area, fonts, a page of documentation, and lurq's phone demo as a Gradle project |
-| ivanzaida/lurq#430: typing | The software keyboard; on top of the second |
+| ivanzaida/lurq#430: typing, **merged** | The software keyboard; on top of the second |
+| ivanzaida/lurq#441: a page that follows a video appears whole, opened on 2026-12-25 | For every system. Compiled for iOS on a Mac, not run there |
+| ivanzaida/lurq#442: a video's frames in hardware buffers, opened on 2026-12-25 | "Without a copy" of section 4 |
 
 winit is changed by others already: pull requests are open there for the end of the activity (rust-windowing/winit#4752), the text
 of the keyboard (rust-windowing/winit#4736) and its action key (rust-windowing/winit#4801), for the next version and not for 0.30. Until
@@ -108,7 +111,8 @@ cd apps/parties-android/host; gradle :app:assembleDebug            # app/build/o
 ```
 
 - **It is a workspace of its own, on our fork of lurq.** Its `Cargo.toml` replaces lurq with one commit of
-  `emcifuntik/lurq`, which holds the three pull requests of section 3, until lurq has them (the owner, 2026-12-23). A patch counts for a
+  `emcifuntik/lurq` (the owner, 2026-12-23): lurq 0.87.0 with the pull requests of section 3 that are not merged, the hardware
+  buffers and the page that follows a video. A patch counts for a
   whole workspace, so inside the main one Windows and macOS would be built on the fork too. The price is a second `Cargo.lock`, which has
   to follow the first, and that the commands for the workspace do not reach the crate: the gate lints it for
   Android where `ANDROID_NDK_HOME` is set, also after a change of `parties-audio`, `parties-encdec`, `parties-phone`, `parties-store` or
@@ -268,13 +272,16 @@ again. **Not tried: a phone, an hour, the battery, another version of Android, a
 
 ### Watching
 
-The decoder is `backends/media_codec` of `parties-encdec`, on the crate `ndk`. Run in the emulator of Android 16, in two ways:
+The decoder is `backends/media_codec` of `parties-encdec`, on the crate `ndk`. It leaves its pictures in hardware buffers, which the window
+draws without a copy, or in memory: see "Without a copy" below. Run in the emulator of Android 16, in two ways:
 
 - by its own test (`tests/media_codec.rs`): H.264 up to 1920 x 1080 and AV1 up to 854 x 480 equal the software decoder sample by sample, H.265
-  has the colours it was made of; a change of size, broken units and two streams at once;
-- in the application: a test pattern shared from the computer, H.264 at 1280 x 720 and H.265 at 1920 x 1080, was watched in the tile of the
-  room for about two minutes and half a minute. At 30 pictures a second (H.264) every one was decoded, 6.5 ms each; in H.265 the sender
-  managed no more than 8 to 10. H.265 at 1280 x 720 came with 30 pictures a second and all were decoded, for ten seconds;
+  has the colours it was made of; a change of size, broken units and two streams at once. In hardware buffers the same, but for the broken
+  units;
+- in the application, with pictures through memory: a test pattern shared from the computer, H.264 at 1280 x 720 and H.265 at 1920 x 1080,
+  was watched in the tile of the room for about two minutes and half a minute. At 30 pictures a second (H.264) every one was decoded, 6.5 ms
+  each; in H.265 the sender managed no more than 8 to 10. H.265 at 1280 x 720 came with 30 pictures a second and all were decoded, for ten
+  seconds;
 - away from the window: after Home and with the phone locked no picture was decoded for about 25 s each, the call went on, and the
   pictures were back with the window.
 
@@ -285,10 +292,12 @@ decoders hardware; they are the computer's. Its AV1 decoder is one on the proces
 |---|---|---|
 | Which decoders the phone has | `host/`, `VideoDecoders.java`, called through `src/video_codecs.rs`, read by `src/video_decoders.rs` | Those the system calls hardware, no encoder, no alias, none for protected video; the first of each codec. Asked once, by a thread of the engine soon after the start: the answer took 29 to 219 ms in the emulator, so the window does not wait for it |
 | What the client decodes with | `src/phone_video.rs` | MediaCodec, then the processor. A room is told of H.265 after a decoder of it was made |
-| One codec | `media_codec/codec.rs` | In byte buffer mode. It tells by itself what is ready, on its own thread |
+| One codec | `media_codec/codec.rs` | In byte buffer mode, or with a surface it renders into. It tells by itself what is ready, on its own thread |
 | The decoder | `media_codec/decoder.rs` | A keyframe with other parameter sets, and any failure, get a new codec |
 | How long a call waits | `media_codec/flight.rs` | For the picture of its own unit, at most 40 ms (`PICTURE_WAIT`), 250 ms at the first. A wait that ran out says that the decoder holds one unit more, and that many are not waited for again. What is left in it before each unit is the most it can hold, so a decoder that was only late once is waited for again as soon as it is empty when a unit comes. A decoder that overlaps its work gets units ahead, see below (rules with tests, on a made-up clock) |
-| Where the samples are | `media_codec/picture_layout.rs` | NV12 and I420 with their padding. The flexible layout and 10 bits are refused. An H.264 or AV1 stream goes to the processor then. H.265 has no decoder there: the client stops offering it, and the one who shares takes another codec |
+| Pictures in hardware buffers | `media_codec/image_reader.rs`, `media_codec/image_rules.rs` (rules with tests that need no phone) | The surface of an `AImageReader`, and the images that come out of it |
+| Who draws them | `parties-ui`, `live/video.rs`; `src/drawn_buffers.rs` | The first asks for memory when they are not drawn; the second hands them to lurq, which takes a pointer |
+| Where the samples are in memory | `media_codec/picture_layout.rs` | NV12 and I420 with their padding. The flexible layout and 10 bits are refused. An H.264 or AV1 stream goes to the processor then. H.265 has no decoder there: the client stops offering it, and the one who shares takes another codec |
 
 - **A decoder may be slow from the input to the output and still take a unit long before that**: 5 ms of work, 30 ms through. If each call waited
   for its own picture, it would fall behind a share of 60 pictures a second. That many phones are like this without `low-latency` is assumed.
@@ -317,6 +326,33 @@ decoders hardware; they are the computer's. Its AV1 decoder is one on the proces
   the last one to three pictures before a pause stay in the decoder until the next unit, because nothing asks a decoder without one.
   The overlap starts only when units follow each other within `RIGHT_AFTER` (1 ms), an estimate to be measured on a phone.
   Shares above 60 pictures a second are judged as 60, so at 120 a decoder slower than 8 ms through falls behind.
+
+#### Without a copy
+
+The decoder renders into an image reader when the window says that lurq draws hardware buffers (`hardware_buffer_frames_drawn`, through
+`VideoHost::with_drawing_card`). Without that answer it works in memory, as before.
+
+- **A picture belongs to its access unit by its time.** The codec gives the image the time of the unit it was rendered for. An image that came
+  too late is given back unused and never taken for the next. Pictures that are passed over are not rendered.
+- **The image is waited for** at most 40 ms (`IMAGE_WAIT`) after the codec was told to render, its fence included: the renderer gets a buffer
+  that is written. In the emulator an image was there within microseconds and no fence ever came (run); what a phone does is not known.
+- **At most five images are out at once** (`HARDWARE_BUFFER_IMAGES`, with the reasons beside it). When all are, the picture is dropped and
+  counted (`MediaCodecDecoder::dropped_pictures`, which only the tests read: the crate writes no log), and the decoder goes on.
+- **An image goes back when the card has read it.** Until then lurq holds it, and the decoder does not write it. The reader lives until its last
+  image is back, also after the decoder is gone.
+- **The buffer may be larger than the picture**: the visible part is read from the image.
+- **The colours are taken for BT.709 of the video range**, as on the other systems.
+- **Back to memory.** A decoder that gets no reader, or no codec with one, when it is made reads its pictures into memory; the next one tries
+  again. One whose images fail later, or did not come three times in a row (`MAX_IMAGES_MISSED`), says so (`DecodeError::NotOnTheCard`). The
+  pipeline then makes the same decoder without a card for the rest of the stream, and counts no failure of the phone's decoder, which H.265
+  has no other for (tested with a stand-in, `tests/decoder_choice.rs` of `parties-video`). When lurq cannot read a buffer the pipeline does
+  the same, and the window has no picture until the next keyframe, which is asked for in both cases.
+- **Run in the application**, in the emulator ([spike 017](../spikes/017-android-pictures-without-a-copy.md)): H.264 and H.265 in the tile, filled
+  and turned, with the right colours; away from the window nothing is decoded; 50 times in and out leave nothing behind. **It is not cheaper
+  there**: at 1280 x 720 the thread that draws takes about 21% of a core, and 14% through memory; at 1920 x 1080 the process is even. The emulator
+  passes every call of Vulkan to the computer, so only a phone can say what the copy costs. The same comparison belongs to the first trial on one.
+- **Not tried:** a phone, a fence of a real driver, and the way back to memory with a decoder of Android. The window's part of that way is
+  tested with a stand-in for both (`tests/live_hardware_buffers.rs` of `parties-ui`).
 
 ### What the client asks of the system
 
@@ -436,7 +472,7 @@ Each ends in something to look at, and a step starts when the one before was sho
 | 4 | **Works in the emulator, 2026-12-23; not done before a phone was tried. Voice** on AAudio with the system's echo cancellation, loudspeaker, earpiece and headset | Two people hear each other; the echo is judged by ear | A phone |
 | 5 | **Works in the emulator, 2026-12-23; not done before an hour on a phone. Voice in the background**: the service, a locked screen, a phone call in between, Wi-Fi to mobile data, the window closed and opened again | An hour without a drop, from the log | Time with the phone |
 | 6 | **Works in the emulator, 2026-12-23, for the pages that are built; not done before members and "You" are there. The phone layout** of the iOS work on Android: back, insets, sizes (section 4) | Pictures at three sizes | — |
-| 7 | **Works in the emulator with pictures through memory, 2026-12-24; not done before half an hour on a phone. Watching** with MediaCodec, first through memory, then without a copy | A stream from a computer, with frame rate and temperature after 30 minutes | A phone |
+| 7 | **Works in the emulator, through memory and without a copy, 2026-12-24; not done before half an hour on a phone. Watching** with MediaCodec | A stream from a computer, with frame rate and temperature after 30 minutes, and the two ways compared | A phone |
 | 8 | **Works in the emulator, 2026-12-24, but for what section 4 names; not done before a phone. Being a good application**: files and photos, clipboard, links, notifications (section 4) | A checklist gone through on the phone | — |
 | 9 | **A package for people**: signing, the workflow, the way of updates | An APK that a stranger can install | The answers of section 8, the signing key |
 | 10 | After version one: the camera, then the screen with MediaProjection | A picture on another client | Leave for camera and screen |

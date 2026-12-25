@@ -6,8 +6,9 @@
 //!   whatever codec it is asked for, for an "H.265" stream;
 //! - [`FailingDecoderFactory`] (as NVDEC): OpenH264 that fails mid-stream;
 //! - [`ScriptedDecoderFactory`] (as any backend): a decoder that cannot be
-//!   made, one that fails on every frame, or one that hands out NV12 from a
-//!   pool as the hardware decoders' system-memory paths do;
+//!   made, one that fails on every frame, one that hands out NV12 from a
+//!   pool as the hardware decoders' system-memory paths do, or one that
+//!   cannot leave its pictures on a card;
 //! - [`Rav1eEncoderFactory`] (as AMF): a software AV1 encoder made of the
 //!   `rav1e` dev-dependency, since `parties-encdec` registers none.
 
@@ -282,6 +283,12 @@ pub enum Script {
     /// Works, and hands its pictures out as NV12 from a bounded pool, as
     /// the system-memory paths of the hardware decoders do.
     Nv12,
+    /// As [`Self::Nv12`], but as long as it is told of a card every decode
+    /// fails because the pictures cannot be left there. It takes H.265 too,
+    /// as [`RelabelledEncoderFactory`] makes it.
+    NotOnTheCard,
+    /// Says that its pictures cannot be left on the card, told of one or not.
+    NeverOnACard,
 }
 
 /// OpenH264 under the name of `backend`, behaving as [`Script`] says.
@@ -297,7 +304,11 @@ impl DecoderFactory for ScriptedDecoderFactory {
     }
 
     fn codecs(&self) -> Option<CodecSet> {
-        Some(CodecSet::of(Codec::H264))
+        let codecs = CodecSet::of(Codec::H264);
+        Some(match self.script {
+            Script::NotOnTheCard => codecs.with(Codec::H265),
+            _ => codecs,
+        })
     }
 
     fn create(&self, config: &DecoderConfig) -> Result<Box<dyn VideoDecoder>, CreateError> {
@@ -309,12 +320,17 @@ impl DecoderFactory for ScriptedDecoderFactory {
                 code: 2,
             }));
         }
-        let inner = OpenH264DecoderFactory.create(config)?;
+        let inner = OpenH264DecoderFactory.create(&DecoderConfig {
+            codec: Codec::H264,
+            ..*config
+        })?;
         self.counters.created.fetch_add(1, Ordering::AcqRel);
         self.counters.cards.lock().unwrap().push(config.card);
         Ok(Box::new(ScriptedDecoder {
             inner,
             backend: self.backend,
+            codec: config.codec,
+            on_card: config.card.is_some(),
             script: self.script,
             pool: Nv12Pool::new(NV12_POOL_BUFFERS),
             counters: Arc::clone(&self.counters),
@@ -325,6 +341,9 @@ impl DecoderFactory for ScriptedDecoderFactory {
 struct ScriptedDecoder {
     inner: Box<dyn VideoDecoder>,
     backend: Backend,
+    /// The codec of the label: inside it is H.264.
+    codec: Codec,
+    on_card: bool,
     script: Script,
     pool: Nv12Pool,
     counters: Arc<DoubleCounters>,
@@ -333,18 +352,26 @@ struct ScriptedDecoder {
 impl VideoDecoder for ScriptedDecoder {
     fn decode(&mut self, frame: &EncodedFrame) -> Result<Option<GpuFrame>, DecodeError> {
         self.counters.calls.fetch_add(1, Ordering::AcqRel);
-        let corrupt = || {
-            DecodeError::Corrupt(BackendFailure {
-                backend: self.backend,
-                operation: "decode",
-                code: 1,
-            })
+        let failure = BackendFailure {
+            backend: self.backend,
+            operation: "decode",
+            code: 1,
         };
-        if self.script == Script::FailsEveryFrame {
+        let error = match self.script {
+            Script::FailsEveryFrame => Some(DecodeError::Corrupt(failure)),
+            Script::NotOnTheCard if self.on_card => Some(DecodeError::NotOnTheCard(failure)),
+            Script::NeverOnACard => Some(DecodeError::NotOnTheCard(failure)),
+            _ => None,
+        };
+        if let Some(error) = error {
             self.counters.failures.fetch_add(1, Ordering::AcqRel);
-            return Err(corrupt());
+            return Err(error);
         }
-        let Some(picture) = self.inner.decode(frame)? else {
+        let frame = EncodedFrame {
+            codec: Codec::H264,
+            ..frame.clone()
+        };
+        let Some(picture) = self.inner.decode(&frame)? else {
             return Ok(None);
         };
         let Some(planes) = picture.as_i420() else {
@@ -373,14 +400,14 @@ impl VideoDecoder for ScriptedDecoder {
                 self.counters.exhausted.fetch_add(1, Ordering::AcqRel);
                 Ok(None)
             }
-            Err(_) => Err(corrupt()),
+            Err(_) => Err(DecodeError::Corrupt(failure)),
         }
     }
 
     fn info(&self) -> DecoderInfo {
         DecoderInfo {
             backend: self.backend,
-            ..self.inner.info()
+            codec: self.codec,
         }
     }
 }

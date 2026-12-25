@@ -36,7 +36,7 @@ use crate::phone_files::PhoneFiles;
 use crate::phone_notices::PhoneNotices;
 use crate::phone_screen::PhoneScreen;
 use crate::phone_zone::PhoneZone;
-use crate::{java_numbers, logging, phone_video, video_codecs};
+use crate::{drawn_buffers, java_numbers, logging, phone_video, video_codecs};
 
 /// Whether this process had its window. winit makes one event loop in a
 /// process, and lurq panics on its refusal of a second. The process ends
@@ -285,11 +285,17 @@ fn run(app: AndroidApp) -> Result<(), ActivityError> {
         }))),
         links: Arc::clone(&LINKS),
         zone: Some(Arc::clone(ZONE.get_or_init(|| zone))),
+        card: drawn_buffers::opener(),
     };
-    let video = phone_video::host(Registry::with_builtin(), {
+    let decoders = {
         let activity = activity.clone();
         move || video_codecs::of_phone(&activity)
-    })?;
+    };
+    let video = phone_video::host(
+        Registry::with_builtin(),
+        decoders,
+        drawn_buffers::drawing_card,
+    )?;
     let client = Client::start(
         APPLICATION,
         &data,

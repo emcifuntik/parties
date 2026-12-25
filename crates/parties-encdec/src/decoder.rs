@@ -40,8 +40,9 @@ pub trait VideoDecoder: Send {
     /// or corrupt references: the frames after it, up to the next
     /// keyframe, would show corruption or nothing.
     /// [`DecodeError::recovery`] says what the caller does: ask the sender
-    /// for a keyframe, and after a lost device also make a new decoder
-    /// without the vendor GPU decoders.
+    /// for a keyframe, after a lost device also make a new decoder
+    /// without the vendor GPU decoders, and after pictures that cannot be
+    /// left on the card one that is not told of it.
     fn decode(&mut self, frame: &EncodedFrame) -> Result<Option<GpuFrame>, DecodeError>;
 
     /// Returns a picture the decoder still holds, oldest first, or

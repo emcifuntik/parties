@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use parties_core::video::{SyntheticSources, VideoHost};
+use parties_core::video::{DrawingCard, SyntheticSources, VideoHost};
 use parties_encdec::{
     Backend, Codec, CodecSet, CreateError, DecoderConfig, DecoderFactory, Registry, RegistryError,
     VideoDecoder,
@@ -13,7 +13,9 @@ use parties_video::Codecs;
 
 /// The video of a client whose `registry` has the decoders `ask` finds in
 /// addition. A room is told of H.265, which nothing decodes on the
-/// processor, once a decoder of it could be made.
+/// processor, once a decoder of it could be made. The decoders of the phone
+/// leave their pictures where the window draws them as long as `drawing_card`
+/// has one.
 ///
 /// # Errors
 ///
@@ -21,6 +23,7 @@ use parties_video::Codecs;
 pub fn host<F: DecoderFactory + 'static>(
     mut registry: Registry,
     ask: impl Fn() -> F + Send + Sync + 'static,
+    drawing_card: impl Fn() -> Option<DrawingCard> + Send + Sync + 'static,
 ) -> Result<VideoHost, RegistryError> {
     registry.register_decoder(Box::new(AskedOnce {
         ask,
@@ -29,7 +32,8 @@ pub fn host<F: DecoderFactory + 'static>(
     let codecs = Codecs::new(Arc::new(registry), Arc::new(Registry::with_software()));
     let on_the_processor = VideoHost::synthetic().decode_codecs();
     Ok(VideoHost::new(codecs, on_the_processor, SyntheticSources)
-        .with_hardware_decode(CodecSet::of(Codec::H265)))
+        .with_hardware_decode(CodecSet::of(Codec::H265))
+        .with_drawing_card(drawing_card))
 }
 
 /// The decoders of the phone, which it is asked for once, on the thread that
@@ -118,7 +122,7 @@ mod tests {
     /// Until a decoder of H.265 was made, no publisher picks it for us.
     #[test]
     fn a_room_is_told_what_the_processor_decodes_and_no_h265_yet() {
-        let host = host(Registry::new(Platform::Android), || Busy).expect("a host");
+        let host = host(Registry::new(Platform::Android), || Busy, || None).expect("a host");
         let codecs = host.decode_codecs();
         assert_eq!(codecs, CodecSet::of(Codec::H264).with(Codec::Av1));
         let looked_for = format!("hardware_decode: {:?}", CodecSet::of(Codec::H265));
@@ -127,7 +131,7 @@ mod tests {
 
     #[test]
     fn another_system_has_no_decoders_of_a_phone() {
-        let refused = host(Registry::new(Platform::Other), || Busy);
+        let refused = host(Registry::new(Platform::Other), || Busy, || None);
         assert!(refused.is_err());
     }
 }
