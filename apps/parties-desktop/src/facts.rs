@@ -20,7 +20,7 @@
 //! | The user muted or unmuted | `Mute`, `Unmute` |
 //! | The user deafened or undeafened (it says nothing about mute then) | `Deafen`, `Undeafen` |
 //! | Someone in the user's room started a screen share or a camera | `StreamStarted` |
-//! | The user's own screen share is live | `StreamStarted` |
+//! | The user's own screen share is live | `ShareLive`, the same sound |
 //! | A message mentioned the user, in a chat they do not look at | `Mentioned` |
 //! | The user's computer does not keep up with their share | none: a sound in the middle of a game says nothing |
 //!
@@ -39,7 +39,8 @@
 //! A sound of what others do is not started while the same one still plays:
 //! ten messages at once are heard as one, and as loud. The player of the
 //! cues sees to that (`parties_audio::sounds::CuePlayer::play`), whichever
-//! session asked.
+//! session asked. The share of the user is a cue of its own, so that a
+//! stream of somebody else that starts just before never takes its sound.
 //!
 //! # When a notification is shown
 //!

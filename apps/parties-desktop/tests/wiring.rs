@@ -552,7 +552,7 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
     assert_eq!(state.share, None, "nothing is asked");
     let_go(&fakes).await;
     until("the sound of the user's own share", || {
-        fakes.cues.cues().contains(&Cue::StreamStarted)
+        fakes.cues.cues().contains(&Cue::ShareLive)
     })
     .await;
     fakes.keys.hold(ctrl_shift, &[Key::Code(0x45)]);

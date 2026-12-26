@@ -4261,8 +4261,10 @@ implementations. What the table leaves open and the shell settles:
   A sound of what others do is not started while the same one still plays
   (`CuePlayer::play`): twelve messages at once, the most a server takes
   from one member, are as loud as one, and others never take all the
-  voices of the player from the sounds of what the user does. Channels
-  have no setting of their own yet.
+  voices of the player from the sounds of what the user does. The user's
+  own share sounds like a stream of somebody else and is a cue of its own
+  (`Cue::ShareLive`), so each is heard while the other still plays.
+  Channels have no setting of their own yet.
 - **What a mention is.** It is read from the unread markers of the engine:
   a channel whose count of unread mentions rose, with a newer message,
   while the session stayed signed in. What a sign-in finds waiting is not

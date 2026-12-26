@@ -1,8 +1,8 @@
 //! The cues: the short sounds the client plays when something happens.
 //!
-//! The thirteen cues are the files in `sounds/` of the repository, 16-bit
-//! mono at 48 kHz, built into the crate (about 1 MiB) and decoded once
-//! into a [`SoundBank`]. A [`CuePlayer`] plays up to
+//! The sounds of the cues are the thirteen files in `sounds/` of the
+//! repository, 16-bit mono at 48 kHz, built into the crate (about 1 MiB)
+//! and decoded once into a [`SoundBank`]. A [`CuePlayer`] plays up to
 //! [`MAX_PLAYING_CUES`] of them at a time into a signal it is given.
 //!
 //! The player is one more source of the playback chain
@@ -46,6 +46,9 @@ pub enum Cue {
     ServerDisconnected,
     /// Someone in your channel started to share a screen.
     StreamStarted,
+    /// Your own screen share is live. It sounds as [`Self::StreamStarted`]
+    /// does, and is a cue of its own because it is not about others.
+    ShareLive,
     /// Someone started to watch your screen.
     ViewerJoined,
     /// Someone mentioned you.
@@ -54,7 +57,7 @@ pub enum Cue {
 
 impl Cue {
     /// Every cue.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Mute,
         Self::Unmute,
         Self::Deafen,
@@ -66,6 +69,7 @@ impl Cue {
         Self::ServerConnected,
         Self::ServerDisconnected,
         Self::StreamStarted,
+        Self::ShareLive,
         Self::ViewerJoined,
         Self::Mentioned,
     ];
@@ -105,7 +109,9 @@ impl Cue {
             Self::ServerDisconnected => {
                 include_bytes!("../../../sounds/parties-server-disconnected.wav")
             }
-            Self::StreamStarted => include_bytes!("../../../sounds/parties-stream-started.wav"),
+            Self::StreamStarted | Self::ShareLive => {
+                include_bytes!("../../../sounds/parties-stream-started.wav")
+            }
             Self::ViewerJoined => include_bytes!("../../../sounds/parties-viewer-joined.wav"),
             Self::Mentioned => include_bytes!("../../../sounds/parties-mentioned.wav"),
         }
@@ -381,7 +387,9 @@ mod tests {
                 player.play(cue);
             }
         }
-        for own in [Cue::Mute, Cue::JoinChannel, Cue::Unmute] {
+        let taken = player.playing.iter().flatten().count();
+        assert_eq!(taken, 5, "a voice for each sound of others");
+        for own in [Cue::Mute, Cue::JoinChannel, Cue::ShareLive] {
             assert!(player.play(own), "{own:?}");
         }
         // The user's own go over each other, as they always did.

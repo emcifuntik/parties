@@ -46,7 +46,7 @@ pub const fn cue(happening: &Happening, wanted: SoundFor) -> Option<Cue> {
         Happening::Muted(false) => Cue::Unmute,
         Happening::Deafened(true) => Cue::Deafen,
         Happening::Deafened(false) => Cue::Undeafen,
-        Happening::ShareLive => Cue::StreamStarted,
+        Happening::ShareLive => Cue::ShareLive,
         Happening::StreamsStarted { .. } if others && wanted.streams => Cue::StreamStarted,
         Happening::Mentioned { .. } if others && wanted.mentions => Cue::Mentioned,
         // A share that lags has no sound.
@@ -70,6 +70,10 @@ pub fn cue_volume(sounds: bool, percent: i32) -> Option<f32> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use parties_audio::sounds::{CuePlayer, SoundBank};
+
     use super::*;
 
     #[test]
@@ -88,9 +92,34 @@ mod tests {
             (Happening::Muted(false), Cue::Unmute),
             (Happening::Deafened(true), Cue::Deafen),
             (Happening::Deafened(false), Cue::Undeafen),
-            (Happening::ShareLive, Cue::StreamStarted),
+            (Happening::ShareLive, Cue::ShareLive),
         ] {
             assert_eq!(cue(&happening, nothing_of_others), Some(sound));
+        }
+    }
+
+    #[test]
+    fn the_users_own_share_is_heard_while_a_stream_of_others_starts() {
+        let bank = Arc::new(SoundBank::embedded().expect("the cues"));
+        let wanted = SoundFor {
+            streams: true,
+            ..SoundFor::default()
+        };
+        let of_others = Happening::StreamsStarted {
+            party: "Night Shift".to_owned(),
+            room: "Lobby".to_owned(),
+            names: vec!["Mila".to_owned()],
+        };
+        let of_others = cue(&of_others, wanted).expect("it has a sound");
+        let own = cue(&Happening::ShareLive, wanted).expect("it has a sound");
+        assert_eq!(bank.samples(own), bank.samples(of_others), "the same sound");
+        for (first, second) in [(of_others, own), (own, of_others)] {
+            let mut player = CuePlayer::new(Arc::clone(&bank));
+            assert!(player.play(first));
+            // Half a second later the first still sounds.
+            player.mix_into(&mut vec![0.0; 24_000], 1);
+            assert!(!player.is_idle());
+            assert!(player.play(second), "{second:?} over {first:?}");
         }
     }
 
