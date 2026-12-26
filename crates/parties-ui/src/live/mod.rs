@@ -186,9 +186,10 @@
 //!   (the PRF of WebAuthn; `parties_identity::passkey`, document 13,
 //!   sections 6.7 and 7.2). The driver asks the shell's
 //!   [`authenticator::Authenticator`] for it: a new credential costs two
-//!   dialogs of the system, to make it and to read its secret, and one
-//!   that was made and not read is read at the next try instead of made
-//!   again. A passkey's key is then stored in the keystore with its
+//!   requests, to make it and to read its secret, and one that was made
+//!   and not read is read at the next try instead of made again. Dialogs
+//!   of the system ask the user, or the window does, step by step
+//!   ([`authenticator`]). A passkey's key is then stored in the keystore with its
 //!   recovery phrase, and the passkey is asked once per device. A
 //!   hardware key's key is only held in memory for the run
 //!   (`Keystore::hold`): each start opens "Unlock with your hardware
@@ -199,8 +200,8 @@
 //!   key makes over that connection (`SessionHandle::channel_binding`);
 //!   a party that was away gets it when it connects
 //!   ([`effect::Effect::LinkKeys`]). "Remove" tells every party that
-//!   holds the key first (`UnlinkKey`), and refuses while one of them is
-//!   away. Every failure of the system has its own words
+//!   may hold the key first (`UnlinkKey`), and refuses while one of them
+//!   is away. Every failure of the system has its own words
 //!   ([`crate::model::KeyFault`]); a dialog the user closed is a notice.
 //! - **A mention is written with the list of the composer.** A mention is
 //!   what the lists of a message say; in the text the protocol writes its
@@ -713,7 +714,7 @@
 //! | The modes of a camera the system would not say (`Camera::modes` empty) | The two lists of the Video and sharing page offer every size and rate, and the camera runs at the closest it has | Nothing: the system is the one that knows |
 //! | Push to talk: the key itself | No command of the window carries a key going down or up. The input mode is the engine's; the shell calls [`LiveCore::set_talking`] for the key | Nothing: the key is the shell's |
 //! | A passkey or a hardware key (`CreateIdentity`, `RestoreIdentity`, `AddPasskey`, `AddHardwareKey`) in a core that was given no [`LiveOptions::authenticator`] | The dialog "Passkeys are not available here" (or "Hardware keys are not available here"), with the way around it | An [`authenticator::Authenticator`] from the shell: Windows has one, another system not yet |
-//! | `KeyDialog::Pin` | Never opened: the system asks for the PIN of a security key in its own dialog | Nothing: it is the system's |
+//! | `KeyDialog::Pin`, `KeyDialog::SetPin`, `KeyDialog::Replug` | Opened for an authenticator that asks in the window only ([`authenticator::Authenticator::asks_in_window`]). On Windows the system asks for the PIN in its own dialog, and a Mac has no authenticator yet | The authenticator of a Mac over USB (document 13, section 7.5) |
 //! | A key that goes missing from the keystore while the client runs | Every connect fails with "Your key could not be read from this device's keystore."; the next start asks for the recovery phrase | A check of the keystore when a connect fails for it |
 //! | Updates in a client without an updater: `AppSettings::updates`, `CheckForUpdates`, `RestartToUpdate`, `OpenFeatures` | `None`: no Updates card and no chip in the title bar; the commands do nothing. A shell with an updater says so ([`LiveCore::set_updater`]) and what it does ([`LiveCore::set_updates`]), sees `CheckForUpdates` ([`LiveOptions::observe`]), and is asked for the rest ([`updates::Updater`]) | Nothing: the updater is the shell's, and a build without a feed has none |
 //! | `OpenLogsFolder`, `ChooseKeyFile`, `SaveRecoveryPhrase` | Nothing in the window. A shell sees them ([`LiveOptions::observe`]), carries them out and says what came of it ([`LiveCore::notice`]) | Nothing: they are the shell's |
@@ -850,11 +851,10 @@ impl LiveCore {
             client.identity.is_some(),
             &client.settings.account.display_name,
         );
-        // The identity is on record and its key is not in the keystore:
-        // the data was copied from another computer, or the system's
-        // credential is gone. Its recovery phrase brings it back.
-        // A key that is not at hand is brought back before anything else:
-        // by its phrase, its passkey or its hardware key.
+        view.keys = view::KeyRequests::of(options.authenticator.as_deref());
+        // A key that is on record and not in the keystore is brought back
+        // before anything else: by its phrase, its passkey or its hardware
+        // key.
         if let Some(step) = client
             .identity
             .as_ref()
@@ -1067,7 +1067,7 @@ impl LiveCore {
     pub async fn stop(mut self) {
         // A slider writes its value without a command: the last value is
         // taken now.
-        self.shared.flush(&self.model);
+        self.shared.last_turn(&self.model);
         loop {
             // Nothing new starts while all places are held; the queues are
             // empty when nothing waits to start either.

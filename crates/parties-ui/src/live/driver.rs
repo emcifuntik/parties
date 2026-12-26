@@ -136,8 +136,7 @@ use parties_core::{
     RequestError, SearchQuery, SessionHandle, SessionId, SessionState, ShareKind as VideoKind,
     TransferId, TrustPrompt, Update, VideoDiagnostics, VideoError, VideoFrames,
 };
-use parties_identity::key_link::LinkStatement;
-use parties_identity::{PhraseV2, passkey};
+use parties_identity::PhraseV2;
 use parties_proto::bytes::Bytes;
 use parties_proto::v2;
 use parties_store::{IdentitySecret, NewKey, Store, StoreError};
@@ -145,18 +144,14 @@ use parties_transport::Refusal;
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
-use super::authenticator::{
-    Answer as KeyAnswer, AskCredential, Attachment, AuthenticatorError, NewCredential,
-};
 use super::diagnostics::{DiagnosticsBook, DiagnosticsData, Sample, SessionSample, ShownPictures};
 use super::effect::{
-    ChatAsk, ChatCall, ChatDone, ChatKey, Connected, Effect, KeyFailure, Lookup, Outcome, Page,
+    ChatAsk, ChatCall, ChatDone, ChatKey, Connected, Effect, KeyRequestId, Lookup, Outcome, Page,
     PageKind, ShownStream, StreamKey,
 };
 use super::limits::{
     DIAGNOSTICS_SAMPLE_INTERVAL, DIAGNOSTICS_SETTLE, LINK_REPORT_TIMEOUT, LOOKUP_STILL,
-    MAX_DEFERRED_COMMANDS, MAX_LINK_LINES, MAX_SHOWN_PICTURES, PICTURE_ASK_INTERVAL,
-    TYPING_NOTICE_INTERVAL,
+    MAX_DEFERRED_COMMANDS, MAX_SHOWN_PICTURES, PICTURE_ASK_INTERVAL, TYPING_NOTICE_INTERVAL,
 };
 use super::picture;
 use super::pictures::{FullNews, WantedFull, WantedPreview};
@@ -180,13 +175,16 @@ use super::video::{FreezeBook, UndecodableBook};
 use super::view::{Owned, ViewState};
 use super::{ApplyOn, FileRequest, LiveOptions};
 use crate::commands::Command;
-use crate::model::{KeyKind, KeyLinkState, KeyStorage, KeyTask, PartyLinkLine, Picture};
+use crate::model::Picture;
 use crate::view_model::{FullPixels, ShareThumbnail, ShellModel, StreamSurface};
 use crate::{l10n, msg};
 use lurq::images::ImageData;
 
 mod attach;
 mod full_picture;
+mod key_links;
+mod key_tasks;
+mod keys;
 mod lookup;
 mod outside;
 mod pictures;
@@ -217,42 +215,6 @@ fn set_display_name(store: &mut Store, name: String) -> Result<(), String> {
         .map_err(|error| match error {
             StoreError::Text { .. } => msg::name_not_usable().to_owned(),
             other => saved(other),
-        })
-}
-
-/// Derives the identity key from what a credential answered and adds it
-/// to the keys of this device: stored in the keystore with its recovery
-/// phrase for a passkey, held for this run for a hardware key.
-fn add_derived_key(
-    store: &mut Store,
-    platform: &dyn PlatformServices,
-    kind: KeyKind,
-    answer: &KeyAnswer,
-) -> Result<parties_store::KeyId, String> {
-    let (phrase, _) = passkey::unlock(answer.prf.expose(), None)
-        .map_err(|_| msg::key_not_derived().to_owned())?;
-    let secret = IdentitySecret::from_phrase(phrase);
-    let label = text::key_label(kind);
-    let new = match kind {
-        KeyKind::Passkey => NewKey::Passkey {
-            secret: &secret,
-            credential_id: &answer.credential_id,
-            label,
-        },
-        KeyKind::HardwareKey => NewKey::HardwareKey {
-            secret: &secret,
-            credential_id: &answer.credential_id,
-            label,
-        },
-    };
-    store
-        .add_key(platform.keystore(), new, platform.now())
-        .map_err(|error| match error {
-            StoreError::KeyExists => msg::key_already_added().to_owned(),
-            StoreError::Value {
-                field: "credential id",
-            } => msg::key_bad_credential().to_owned(),
-            other => text::store_error_text(&other),
         })
 }
 
@@ -446,14 +408,9 @@ pub(super) struct Shared {
     /// window's thread does, in `pump`.
     unapplied: AtomicBool,
     trust: Mutex<Option<PendingTrust>>,
-    /// A credential the system made for a key of this kind and that was
-    /// not read afterwards: the next try reads it instead of making one
-    /// more. One at most; gone once it was read, or found useless.
-    made_credential: Mutex<Option<(KeyKind, Vec<u8>)>>,
-    /// The user closed the wait for the system's dialog since the request
-    /// for a key began: a second dialog of the same request is not
-    /// opened.
-    key_cancelled: AtomicBool,
+    /// The request to a passkey or a security key, and what is left of
+    /// the one before.
+    keys: keys::KeyRequests,
     /// Counts the reads of the client database, so that their rows are
     /// taken in the order they were read.
     row_reads: AtomicU64,
@@ -634,8 +591,7 @@ impl Shared {
             timer: Notify::new(),
             unapplied: AtomicBool::new(false),
             trust: Mutex::new(None),
-            made_credential: Mutex::new(None),
-            key_cancelled: AtomicBool::new(false),
+            keys: keys::KeyRequests::default(),
             row_reads: AtomicU64::new(0),
             meter_shown: AtomicBool::new(false),
             level: AtomicU32::new(0.0_f32.to_bits()),
@@ -794,7 +750,14 @@ impl Shared {
         core.view.absorb(&mut core.seen, now);
         let place = (core.view.view, core.view.settings_page);
         let asked = match input {
-            Input::Command(command) => route(&mut core.view, &core.sources, command, now_ms),
+            Input::Command(command) => {
+                // What was typed as a PIN is in no state: it leaves its
+                // field here, on its way to the key.
+                if matches!(command, Command::KeyDialogAccept) {
+                    core.view.keys.typed = model.take_typed_pin();
+                }
+                route(&mut core.view, &core.sources, command, now_ms)
+            }
             Input::Outcome(outcome) => {
                 // What was attached is shown as an upload from the turn on
                 // that ends its row.
@@ -1035,7 +998,8 @@ impl Shared {
         // A whole projection carries the level its own path last brought,
         // so that the two agree.
         core.sources.audio.level = f32::from_bits(self.level.load(Ordering::Acquire));
-        let mut effects = effects.into_iter();
+        // What the user says to a key does not wait in the queue.
+        let mut effects = self.keys.hear(effects).into_iter();
         while let Some(effect) = effects.next() {
             let sets_audio = effect.sets_audio();
             if sets_audio {
@@ -1988,107 +1952,6 @@ impl Shared {
         }
     }
 
-    // -----------------------------------------------------------------
-    // Passkeys and hardware keys
-    // -----------------------------------------------------------------
-
-    /// Asks the system for a new credential and reads its secret: two
-    /// dialogs of the system, one after the other. No authenticator hands
-    /// the secret out with the credential it has just made, so the second
-    /// request is what tells whether the credential can give one at all.
-    ///
-    /// A credential that was made and then not read (the user closed the
-    /// second dialog) is remembered: the next try reads it instead of
-    /// making one more.
-    async fn make_credential(
-        self: &Arc<Self>,
-        kind: KeyKind,
-        user_name: String,
-        exclude: Vec<Vec<u8>>,
-    ) -> Result<KeyAnswer, AuthenticatorError> {
-        let authenticator = self
-            .options
-            .authenticator
-            .clone()
-            .ok_or(AuthenticatorError::Unavailable)?;
-        let shared = Arc::clone(self);
-        self.key_cancelled.store(false, Ordering::Release);
-        tokio::task::spawn_blocking(move || {
-            let attachment = Attachment::of(kind);
-            let remembered = lock(&shared.made_credential)
-                .take()
-                .filter(|(made_for, _)| *made_for == kind)
-                .map(|(_, id)| id);
-            let credential_id = match remembered {
-                Some(id) => id,
-                None => {
-                    authenticator
-                        .make(&NewCredential {
-                            attachment,
-                            user_name,
-                            user_handle: passkey::new_user_handle(),
-                            exclude,
-                        })?
-                        .credential_id
-                }
-            };
-            // "Cancel" in the window between the two dialogs ended
-            // nothing of the system's: the second is not opened. The
-            // credential is there for the next try.
-            if shared.key_cancelled.load(Ordering::Acquire) {
-                *lock(&shared.made_credential) = Some((kind, credential_id));
-                return Err(AuthenticatorError::Cancelled);
-            }
-            let answer = authenticator.ask(&AskCredential {
-                attachment,
-                credential: Some(credential_id.clone()),
-            });
-            match answer {
-                // Another credential than the one that was asked is not
-                // the one that was made.
-                Ok(answer) if answer.credential_id != credential_id => {
-                    Err(AuthenticatorError::NoCredential)
-                }
-                Ok(answer) => Ok(answer),
-                Err(error) => {
-                    // The credential is still there to be read, unless it
-                    // is gone or of no use.
-                    if !matches!(
-                        error,
-                        AuthenticatorError::NoPrf | AuthenticatorError::NoCredential
-                    ) {
-                        *lock(&shared.made_credential) = Some((kind, credential_id));
-                    }
-                    Err(error)
-                }
-            }
-        })
-        .await
-        .unwrap_or(Err(AuthenticatorError::Cancelled))
-    }
-
-    /// Asks a credential that exists for its secret: the one on record, or
-    /// with `None` whichever the user chooses.
-    async fn ask_credential(
-        self: &Arc<Self>,
-        kind: KeyKind,
-        credential: Option<Vec<u8>>,
-    ) -> Result<KeyAnswer, AuthenticatorError> {
-        let authenticator = self
-            .options
-            .authenticator
-            .clone()
-            .ok_or(AuthenticatorError::Unavailable)?;
-        tokio::task::spawn_blocking(move || {
-            authenticator.ask(&AskCredential {
-                attachment: Attachment::of(kind),
-                credential,
-            })
-        })
-        .await
-        .unwrap_or(Err(AuthenticatorError::Cancelled))
-    }
-
     /// Gives the window the rows a write to the client database left.
     fn rows_changed(
         self: &Arc<Self>,
@@ -2107,457 +1970,6 @@ impl Shared {
                 },
             );
         }
-    }
-
-    /// The first run with a key in a passkey or on a hardware key: makes
-    /// the credential, derives the identity from its secret and stores it.
-    async fn create_key_identity(
-        self: &Arc<Self>,
-        model: &ShellModel,
-        name: String,
-        kind: KeyKind,
-    ) -> Outcome {
-        let failed = |failure| Outcome::KeyFailed {
-            kind,
-            task: KeyTask::Create,
-            failure,
-        };
-        let answer = match self.make_credential(kind, name.clone(), Vec::new()).await {
-            Ok(answer) => answer,
-            Err(error) => return failed(KeyFailure::Asked(error)),
-        };
-        // A key in a passkey has a recovery phrase, which the user writes
-        // down next; a key on a hardware key has none (doc 13, 6.7 and
-        // 7.2).
-        let words = (kind == KeyKind::Passkey).then(|| {
-            passkey::recovery_phrase(answer.prf.expose())
-                .expose()
-                .split(' ')
-                .map(str::to_owned)
-                .collect()
-        });
-        let stored = self
-            .with_rows(move |store, platform| -> Result<(), String> {
-                set_display_name(store, name)?;
-                add_derived_key(store, platform, kind, &answer).map(|_| ())
-            })
-            .await;
-        let Some((result, seq, rows)) = stored else {
-            return failed(KeyFailure::NotKept(msg::connect_closing().to_owned()));
-        };
-        self.rows_changed(model, seq, rows, true);
-        match result {
-            Ok(()) => {
-                // It was read and kept: there is nothing to read again.
-                *lock(&self.made_credential) = None;
-                Outcome::KeyIdentityCreated { words }
-            }
-            Err(text) => failed(KeyFailure::NotKept(text)),
-        }
-    }
-
-    /// "I already have a key", with a passkey or a hardware key: the user
-    /// chooses the credential in the system's dialog, and the identity it
-    /// gives becomes the identity of this device.
-    async fn restore_key_identity(self: &Arc<Self>, model: &ShellModel, kind: KeyKind) -> Outcome {
-        let failed = |failure| Outcome::KeyFailed {
-            kind,
-            task: KeyTask::Restore,
-            failure,
-        };
-        let answer = match self.ask_credential(kind, None).await {
-            Ok(answer) => answer,
-            Err(error) => return failed(KeyFailure::Asked(error)),
-        };
-        let stored = self
-            .with_rows(move |store, platform| {
-                add_derived_key(store, platform, kind, &answer).map(|_| ())
-            })
-            .await;
-        let Some((result, seq, rows)) = stored else {
-            return failed(KeyFailure::NotKept(msg::connect_closing().to_owned()));
-        };
-        self.rows_changed(model, seq, rows, false);
-        match result {
-            Ok(()) => Outcome::IdentityRestored,
-            Err(text) => failed(KeyFailure::NotKept(text)),
-        }
-    }
-
-    /// Asks the passkey or the hardware key on record for the key of the
-    /// identity, and gives it back to the keystore: stored for a passkey,
-    /// held for this run for a hardware key. A key of another identity is
-    /// refused, and nothing is written.
-    async fn unlock_key(self: &Arc<Self>, model: &ShellModel, kind: KeyKind) -> Outcome {
-        let failed = |failure| Outcome::KeyFailed {
-            kind,
-            task: KeyTask::Unlock,
-            failure,
-        };
-        let closing = || KeyFailure::NotKept(msg::connect_closing().to_owned());
-        let Some(engine) = self.engine() else {
-            return failed(closing());
-        };
-        let Some(record) = engine.with_store(|store| store.identity()).await else {
-            return failed(closing());
-        };
-        let primary = match record {
-            Ok(Some(identity)) => identity.primary,
-            Ok(None) => {
-                return failed(KeyFailure::NotKept(msg::no_identity_here().to_owned()));
-            }
-            Err(error) => return failed(KeyFailure::NotKept(text::store_error_text(&error))),
-        };
-        let answer = match self
-            .ask_credential(kind, primary.credential_id.clone())
-            .await
-        {
-            Ok(answer) => answer,
-            Err(error) => return failed(KeyFailure::Asked(error)),
-        };
-        let expected = primary.fingerprint();
-        let Ok((phrase, _)) = passkey::unlock(answer.prf.expose(), expected.as_ref()) else {
-            return failed(KeyFailure::WrongKey);
-        };
-        let stored = self
-            .with_rows(move |store, platform| {
-                store.restore_secret(
-                    platform.keystore(),
-                    primary.id,
-                    &IdentitySecret::from_phrase(phrase),
-                )
-            })
-            .await;
-        let Some((result, seq, rows)) = stored else {
-            return failed(closing());
-        };
-        self.rows_changed(model, seq, rows, false);
-        match result {
-            Ok(()) => Outcome::IdentityRestored,
-            Err(StoreError::KeyMismatch) => failed(KeyFailure::WrongKey),
-            Err(error) => failed(KeyFailure::NotKept(text::store_error_text(&error))),
-        }
-    }
-
-    /// "Show recovery phrase" of an identity whose key is in a passkey:
-    /// the passkey is asked, as at an unlock, and the words are those of
-    /// the key it gives, which must be the key of the identity. `None`
-    /// when the key of the identity is not in a passkey: the words are
-    /// read from this device then.
-    async fn reveal_from_passkey(self: &Arc<Self>, engine: &Engine) -> Option<Outcome> {
-        let failed = |failure| Outcome::KeyFailed {
-            kind: KeyKind::Passkey,
-            task: KeyTask::Reveal,
-            failure,
-        };
-        let primary = match engine.with_store(|store| store.identity()).await? {
-            Ok(Some(identity)) => identity.primary,
-            Ok(None) => return None,
-            Err(error) => {
-                return Some(failed(KeyFailure::NotKept(text::store_error_text(&error))));
-            }
-        };
-        if primary.home != parties_store::KeyHome::Passkey {
-            return None;
-        }
-        let answer = match self
-            .ask_credential(KeyKind::Passkey, primary.credential_id.clone())
-            .await
-        {
-            Ok(answer) => answer,
-            Err(error) => return Some(failed(KeyFailure::Asked(error))),
-        };
-        let expected = primary.fingerprint();
-        let Ok((phrase, _)) = passkey::unlock(answer.prf.expose(), expected.as_ref()) else {
-            return Some(failed(KeyFailure::WrongKey));
-        };
-        let words = phrase.expose().split(' ').map(str::to_owned).collect();
-        Some(Outcome::RecoveryPhrase(Ok(words)))
-    }
-
-    /// "Add a passkey", "Add a hardware key": one more key of the
-    /// identity. It is made, stored, and linked to every party that is
-    /// connected; the others are linked when they connect.
-    async fn add_key(self: &Arc<Self>, model: &ShellModel, kind: KeyKind) -> Outcome {
-        let failed = |failure| Outcome::KeyFailed {
-            kind,
-            task: KeyTask::Add,
-            failure,
-        };
-        let closing = || KeyFailure::NotKept(msg::connect_closing().to_owned());
-        let Some(engine) = self.engine() else {
-            return failed(closing());
-        };
-        // An authenticator that holds a key of the identity already makes
-        // no second one.
-        let read = engine
-            .with_store(|store| -> Result<(String, Vec<Vec<u8>>), StoreError> {
-                let exclude = store
-                    .keys()?
-                    .into_iter()
-                    .filter_map(|key| key.credential_id)
-                    .collect();
-                Ok((store.account_settings()?.display_name, exclude))
-            })
-            .await;
-        let (name, exclude) = match read {
-            Some(Ok(read)) => read,
-            Some(Err(error)) => {
-                return failed(KeyFailure::NotKept(text::store_error_text(&error)));
-            }
-            None => return failed(closing()),
-        };
-        let answer = match self.make_credential(kind, name, exclude).await {
-            Ok(answer) => answer,
-            Err(error) => return failed(KeyFailure::Asked(error)),
-        };
-        let stored = self
-            .with_rows(move |store, platform| add_derived_key(store, platform, kind, &answer))
-            .await;
-        let Some((result, seq, rows)) = stored else {
-            return failed(closing());
-        };
-        self.rows_changed(model, seq, rows, false);
-        let key = match result {
-            Ok(key) => key,
-            Err(text) => return failed(KeyFailure::NotKept(text)),
-        };
-        *lock(&self.made_credential) = None;
-        let links = self.link_everywhere(&engine, key).await;
-        // The rows of "Your keys" follow what was linked.
-        self.reload_rows(model, false).await;
-        Outcome::KeyAdded {
-            kind,
-            key: u32::try_from(key.get()).unwrap_or(0),
-            links,
-        }
-    }
-
-    /// Links a key to every party of the list that is connected, and says
-    /// how far each party is.
-    async fn link_everywhere(
-        self: &Arc<Self>,
-        engine: &Engine,
-        key: parties_store::KeyId,
-    ) -> Vec<PartyLinkLine> {
-        let parties = engine
-            .with_store(|store| store.parties())
-            .await
-            .and_then(Result::ok)
-            .unwrap_or_default();
-        let summaries = engine.state().engine();
-        let mut lines = Vec::new();
-        for party in parties {
-            let session = summaries
-                .sessions
-                .iter()
-                .find(|session| session.party == Some(party.id))
-                .filter(|session| session.connection.is_connected());
-            let state = match session {
-                Some(session) => {
-                    if self.link_key(engine, session.id, party.id, key).await {
-                        KeyLinkState::Linked
-                    } else {
-                        KeyLinkState::Later
-                    }
-                }
-                None => KeyLinkState::Later,
-            };
-            if lines.len() < MAX_LINK_LINES {
-                lines.push(PartyLinkLine {
-                    party: party.name,
-                    state,
-                });
-            }
-        }
-        lines
-    }
-
-    /// Links one key of the identity to the account of a session:
-    /// `LinkKey`, with the proof the new key makes over this connection
-    /// (document 13, section 6.4). Whether the party holds the key now.
-    async fn link_key(
-        self: &Arc<Self>,
-        engine: &Engine,
-        session: SessionId,
-        party: parties_store::PartyId,
-        key: parties_store::KeyId,
-    ) -> bool {
-        let Some(handle) = engine.session(session) else {
-            return false;
-        };
-        let server_key = handle.reader().snapshot().server_key;
-        // The connection the proof is made for. One that was replaced by
-        // the time the request arrives makes a proof the party refuses,
-        // and the key is linked the next time.
-        let Some(exporter) = handle.channel_binding() else {
-            return false;
-        };
-        let platform = Arc::clone(&self.platform);
-        let signed = engine
-            .with_store(move |store| -> Option<v2::LinkKey> {
-                let identity = store.identity().ok()??;
-                let record = store.key(key).ok()??;
-                let new_key = store.signing_key(platform.keystore(), key).ok()?;
-                let account_key = identity.primary.ed25519()?;
-                let statement =
-                    LinkStatement::new(&exporter, &server_key, &account_key, &new_key.public_key())
-                        .ok()?;
-                let proof = statement.sign_with_new_key(&new_key).ok()?;
-                Some(v2::LinkKey {
-                    key: Some(v2::IdentityKey {
-                        algorithm: v2::KeyAlgorithm::Ed25519.into(),
-                        public_key: Bytes::copy_from_slice(new_key.public_key().as_bytes()),
-                    }),
-                    proof: Bytes::copy_from_slice(proof.as_bytes()),
-                    webauthn: None,
-                    label: record.label,
-                })
-            })
-            .await
-            .flatten();
-        let Some(request) = signed else {
-            return false;
-        };
-        if engine.request(session, request).await.is_err() {
-            return false;
-        }
-        let platform = Arc::clone(&self.platform);
-        engine
-            .with_store(move |store| store.set_key_linked(key, party, platform.now()))
-            .await
-            .is_some_and(|linked| linked.is_ok())
-    }
-
-    /// A party connected: the keys of the identity it does not hold yet
-    /// are linked to it, those whose secret is at hand. Mostly there is
-    /// none, and this reads two rows.
-    async fn link_pending(self: &Arc<Self>, engine: &Engine, session: SessionId) {
-        let Some(party) = engine
-            .state()
-            .engine()
-            .session(session)
-            .and_then(|summary| summary.party)
-        else {
-            return;
-        };
-        let pending = engine
-            .with_store(move |store| -> Option<Vec<parties_store::KeyId>> {
-                let identity = store.identity().ok()??;
-                Some(
-                    identity
-                        .linked
-                        .iter()
-                        // A credential that signs inside its hardware key
-                        // has no proof this client could make.
-                        .filter(|key| key.ed25519().is_some())
-                        .filter(|key| {
-                            store
-                                .key_links(key.id)
-                                .is_ok_and(|links| links.iter().all(|link| link.party != party))
-                        })
-                        .map(|key| key.id)
-                        .collect(),
-                )
-            })
-            .await
-            .flatten()
-            .unwrap_or_default();
-        for key in pending {
-            self.link_key(engine, session, party, key).await;
-        }
-    }
-
-    /// "Remove" of a key: every party that holds it is told to stop
-    /// taking it, then this device forgets it. A party that holds it and
-    /// is not connected keeps the key from being removed: the client
-    /// could never tell that party afterwards.
-    async fn remove_key(self: &Arc<Self>, model: &ShellModel, key: u32) -> Result<(), String> {
-        let closing = || msg::connect_closing().to_owned();
-        let engine = self.engine().ok_or_else(closing)?;
-        type Held = (
-            parties_store::IdentityKey,
-            Vec<(parties_store::PartyId, String)>,
-        );
-        let held = engine
-            .with_store(move |store| -> Result<Held, StoreError> {
-                let record = store
-                    .keys()?
-                    .into_iter()
-                    .find(|record| u32::try_from(record.id.get()) == Ok(key))
-                    .ok_or(StoreError::UnknownKey)?;
-                if record.primary {
-                    return Err(if store.keys()?.len() == 1 {
-                        StoreError::LastKey
-                    } else {
-                        StoreError::PrimaryKey
-                    });
-                }
-                let parties = store.parties()?;
-                let links = store
-                    .key_links(record.id)?
-                    .into_iter()
-                    .map(|link| {
-                        let name = parties
-                            .iter()
-                            .find(|party| party.id == link.party)
-                            .map(|party| party.name.clone())
-                            .unwrap_or_default();
-                        (link.party, name)
-                    })
-                    .collect();
-                Ok((record, links))
-            })
-            .await
-            .ok_or_else(closing)?
-            .map_err(|error| text::remove_key_error_text(&error))?;
-        let (record, links) = held;
-        let summaries = engine.state().engine();
-        let session_of = |party: parties_store::PartyId| {
-            summaries
-                .sessions
-                .iter()
-                .find(|session| session.party == Some(party))
-                .filter(|session| session.connection.is_connected())
-                .map(|session| session.id)
-        };
-        // Nothing is unlinked anywhere unless it can be unlinked
-        // everywhere.
-        if let Some((_, name)) = links.iter().find(|(party, _)| session_of(*party).is_none()) {
-            return Err(msg::remove_key_connect_first(name));
-        }
-        for (party, name) in &links {
-            let Some(session) = session_of(*party) else {
-                continue;
-            };
-            let request = v2::UnlinkKey {
-                key: Some(v2::IdentityKey {
-                    algorithm: v2::KeyAlgorithm::Ed25519.into(),
-                    public_key: Bytes::copy_from_slice(&record.public_key),
-                }),
-            };
-            match engine.request(session, request).await {
-                // A party that does not know the key holds it no longer.
-                Ok(()) | Err(RequestError::NotFound { .. }) => {}
-                Err(error) => {
-                    self.reload_rows(model, false).await;
-                    return Err(text::refused(&msg::failed_remove_key(name), &error));
-                }
-            }
-            let party = *party;
-            let id = record.id;
-            let _ = engine
-                .with_store(move |store| store.set_key_unlinked(id, party))
-                .await;
-        }
-        let id = record.id;
-        let removed = self
-            .with_rows(move |store, platform| store.remove_key(platform.keystore(), id))
-            .await
-            .ok_or_else(closing)?;
-        let (result, seq, rows) = removed;
-        self.rows_changed(model, seq, rows, false);
-        result.map_err(|error| text::remove_key_error_text(&error))
     }
 
     /// Disconnects from a party and takes its record out of the list.
@@ -2934,23 +2346,13 @@ impl Shared {
                 Some(self.store_identity(model, None, Some(phrase)).await)
             }
             Effect::RestoreSecret { phrase } => Some(self.restore_secret(model, phrase).await),
-            Effect::CreateKeyIdentity { name, kind } => {
-                Some(self.create_key_identity(model, name, kind).await)
-            }
-            Effect::RestoreKeyIdentity { kind } => {
-                Some(self.restore_key_identity(model, kind).await)
-            }
-            Effect::UnlockKey { kind } => Some(self.unlock_key(model, kind).await),
-            Effect::AddKey { kind } => Some(self.add_key(model, kind).await),
-            Effect::CancelKey => {
-                // The request that is under way ends by itself, and says
-                // that it was cancelled.
-                self.key_cancelled.store(true, Ordering::Release);
-                if let Some(authenticator) = &self.options.authenticator {
-                    authenticator.cancel();
-                }
+            Effect::AskKey { request, ask } => {
+                self.ask_a_key(model, request, ask).await;
                 None
             }
+            // The turn that asked for them carried them out
+            // ([`KeyRequests::hear`](keys::KeyRequests::hear)).
+            Effect::AnswerKey { .. } | Effect::CancelKey { .. } => None,
             Effect::LinkKeys { session } => {
                 if let Some(session) = Self::session_id(&engine, session) {
                     self.link_pending(&engine, session).await;
@@ -2981,7 +2383,7 @@ impl Shared {
                 })
             }
             Effect::RemoveKey { key } => {
-                Some(Outcome::KeyRemoved(self.remove_key(model, key).await))
+                Some(Outcome::KeyRemoved(key, self.remove_key(model, key).await))
             }
             Effect::Updater(ask) => {
                 self.ask_updater(model, ask);
@@ -3083,47 +2485,10 @@ impl Shared {
                 Some(Outcome::PictureRemoved(removed))
             }
             Effect::ReadRecoveryPhrase => {
-                // A key in a passkey: the words come from the passkey,
-                // once it verified its user, never from the copy on this
-                // device alone.
-                if let Some(outcome) = self.reveal_from_passkey(&engine).await {
-                    return Some(outcome);
-                }
                 let platform = Arc::clone(&self.platform);
-                // The keystore asks whatever it asks before it hands the
-                // secret out.
                 let read = engine
-                    .with_store(move |store| -> Result<Vec<String>, String> {
-                        let key = store
-                            .identity()
-                            .map_err(|error| text::store_error_text(&error))?
-                            .ok_or_else(|| text::no_phrase_text(KeyStorage::Device).to_owned())?
-                            .primary;
-                        // The key a hardware key gives has no phrase on
-                        // record, and the notice says that, not that one
-                        // went missing.
-                        let none = || {
-                            text::no_phrase_text(match key.home {
-                                parties_store::KeyHome::HardwareKey => KeyStorage::HardwareKey,
-                                parties_store::KeyHome::Passkey => KeyStorage::Passkey,
-                                parties_store::KeyHome::Device => KeyStorage::Device,
-                            })
-                            .to_owned()
-                        };
-                        let phrase = store
-                            .recovery_phrase(platform.keystore(), key.id)
-                            .map_err(|error| match error {
-                                StoreError::NoSecretOnDevice
-                                | StoreError::SecretMissing
-                                | StoreError::KeyLocked => none(),
-                                other => text::store_error_text(&other),
-                            })?
-                            .ok_or_else(none)?;
-                        Ok(phrase
-                            .expose()
-                            .split_whitespace()
-                            .map(str::to_owned)
-                            .collect())
+                    .with_store(move |store| {
+                        key_tasks::phrase_on_this_device(store, platform.as_ref())
                     })
                     .await?;
                 Some(Outcome::RecoveryPhrase(read))
@@ -3231,6 +2596,7 @@ impl Shared {
     /// ([`Engine::close`]).
     pub(super) fn stop(&self) -> Option<Arc<Engine>> {
         self.stop.send_replace(true);
+        self.keys.end(KeyRequestId::LAST);
         lock(&self.trust).take();
         lock(&self.engine).take()
     }
@@ -3250,9 +2616,12 @@ impl Shared {
         self.effects_owed.load(Ordering::Acquire) == 0
     }
 
-    /// A turn on the calling thread that only takes what the toolkit holds
-    /// and applies the state.
-    pub(super) fn flush(self: &Arc<Self>, model: &ShellModel) {
+    /// The last turn before a stop, on the calling thread: it only takes
+    /// what the toolkit holds and applies the state. A key that is being
+    /// asked is let go first: the stop waits for every effect, and nobody
+    /// is there any more to touch it.
+    pub(super) fn last_turn(self: &Arc<Self>, model: &ShellModel) {
+        self.keys.end(KeyRequestId::LAST);
         self.turn(model, Input::Refresh, Apply::FromAnotherThread);
     }
 }

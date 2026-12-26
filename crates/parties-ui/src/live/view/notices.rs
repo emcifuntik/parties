@@ -48,11 +48,12 @@ impl ViewState {
         self.toasts.len() != before
     }
 
-    /// When time next changes what is on show: a notice leaves, or a move
-    /// takes so long that it is said.
+    /// When time next changes what is on show: a notice leaves, a move
+    /// takes so long that it is said, or no key is seen.
     pub fn next_expiry(&self) -> Option<i64> {
         let notices = self.toasts.iter().map(|entry| entry.expires_ms);
-        notices.chain(self.moving.next_due()).min()
+        let waits = self.moving.next_due().into_iter();
+        notices.chain(waits.chain(self.keys.next_due())).min()
     }
 }
 

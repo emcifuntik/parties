@@ -278,6 +278,7 @@ impl RestoreMethod {
             Self::Passkey => msg::restore_with_passkey_hint(),
             Self::Phrase => msg::restore_with_phrase_hint(),
             Self::KeyFile => msg::restore_with_key_file_hint(),
+            Self::HardwareKey if ON_A_MAC => msg::restore_with_hardware_key_hint_mac(),
             Self::HardwareKey => msg::restore_with_hardware_key_hint(),
         }
     }

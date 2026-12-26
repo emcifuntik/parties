@@ -17,6 +17,7 @@
 //! | [`trust`] | 04, 4 | [`check_pin`] and [`RotationStatement`] |
 //! | [`level`] | 04, 6.3 | The identity level: [`identity_level`], [`search_identity_level`] |
 //! | [`passkey`] | 13, 6.7 and 7.2 | The relying-party id and the PRF input of passkeys and hardware keys, and from the PRF output to the identity key |
+//! | [`pin`] | 13, 6.7 | [`Pin`](pin::Pin): the PIN of a security key, on its way to the key |
 //! | [`key_link`] | 13, 6.4 and 7.4 | [`LinkStatement`]: adding a second key to an account |
 //! | [`wordlist`] | | The BIP-39 English word list |
 //!
@@ -31,9 +32,9 @@
 //! and implement neither `Debug` nor `Display` nor `Clone`. Getting secret
 //! bytes out takes a call whose name says so (`expose`, `to_seed`). Types
 //! that are sensitive without being long-term secrets ([`JoinCode`],
-//! [`JoinLink`], [`handshake::Exporter`], [`handshake::PasswordProof`])
-//! have a `Debug` that prints no secret part. Errors never quote the input
-//! they refuse.
+//! [`JoinLink`], [`handshake::Exporter`], [`handshake::PasswordProof`],
+//! [`pin::Pin`]) have a `Debug` that prints no secret part. Errors never
+//! quote the input they refuse.
 //!
 //! Wiping is best effort: it covers the values this crate owns, not copies
 //! the compiler makes on the stack or copies the caller holds.
@@ -96,6 +97,7 @@ pub mod keys;
 pub mod level;
 pub mod passkey;
 pub mod phrase;
+pub mod pin;
 pub mod trust;
 pub mod wordlist;
 

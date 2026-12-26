@@ -28,7 +28,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use parties_identity::passkey::{self, PrfOutput};
 use parties_ui::live::authenticator::{
-    Answer, AskCredential, Attachment, Authenticator, AuthenticatorError, Made, NewCredential,
+    Answer, AskCredential, Attachment, Authenticator, AuthenticatorError, KeyTalk, Made,
+    NewCredential,
 };
 use parties_ui::model::KEY_INTERFACE_NEEDED;
 use windows_sys::Win32::Foundation::{
@@ -45,10 +46,6 @@ use crate::os::SystemWindow;
 /// minutes, the lower end of what WebAuthn recommends when the user is
 /// verified.
 pub const REQUEST_TIMEOUT_MS: u32 = 300_000;
-
-/// The origin the client data names. The client is no web page: this is
-/// the relying-party id as an origin.
-const ORIGIN: &str = "https://parties.internal";
 
 /// Which of the two requests failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,11 +144,13 @@ fn base64url(bytes: &[u8]) -> String {
 }
 
 /// The client data of a request, as the JSON a browser would make:
-/// `kind` is "webauthn.create" or "webauthn.get".
+/// `kind` is "webauthn.create" or "webauthn.get". The client is no web
+/// page: its origin is the relying-party id as one.
 fn client_data(kind: &str, challenge: &[u8]) -> String {
     format!(
-        "{{\"type\":\"{kind}\",\"challenge\":\"{}\",\"origin\":\"{ORIGIN}\",\"crossOrigin\":false}}",
-        base64url(challenge)
+        "{{\"type\":\"{kind}\",\"challenge\":\"{}\",\"origin\":\"https://{}\",\"crossOrigin\":false}}",
+        base64url(challenge),
+        passkey::RELYING_PARTY_ID
     )
 }
 
@@ -243,7 +242,7 @@ impl SystemAuthenticator {
 }
 
 impl Authenticator for SystemAuthenticator {
-    fn make(&self, request: &NewCredential) -> Result<Made, AuthenticatorError> {
+    fn make(&self, request: &NewCredential, _: &KeyTalk) -> Result<Made, AuthenticatorError> {
         let api = Self::version()?;
         let options_version = make_options_version(api);
         let cross_platform = request.attachment == Attachment::CrossPlatform;
@@ -301,7 +300,7 @@ impl Authenticator for SystemAuthenticator {
         })
     }
 
-    fn ask(&self, request: &AskCredential) -> Result<Answer, AuthenticatorError> {
+    fn ask(&self, request: &AskCredential, _: &KeyTalk) -> Result<Answer, AuthenticatorError> {
         let api = Self::version()?;
         let options_version = ask_options_version(api);
         let cross_platform = request.attachment == Attachment::CrossPlatform;
@@ -519,10 +518,8 @@ mod tests {
     fn the_client_data_is_what_a_browser_would_send() {
         assert_eq!(
             client_data("webauthn.get", b"foobar"),
-            "{\"type\":\"webauthn.get\",\"challenge\":\"Zm9vYmFy\",\"origin\":\"https://parties.internal\",\"crossOrigin\":false}"
+            "{\"type\":\"webauthn.get\",\"challenge\":\"Zm9vYmFy\",\"origin\":\"https://parties.app\",\"crossOrigin\":false}"
         );
-        // The origin is the relying party.
-        assert_eq!(ORIGIN, format!("https://{}", passkey::RELYING_PARTY_ID));
     }
 
     #[test]

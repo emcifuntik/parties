@@ -11,17 +11,18 @@ use parties_core::{
 use parties_identity::{Fingerprint, KeyHash, PublicKey};
 use parties_store::{PartyAddress, Settings};
 
-use super::authenticator::AuthenticatorError;
 use super::source::SessionKey;
-use crate::model::{KeyKind, KeyTask, PartyLinkLine, Picture, PictureCrop};
+use crate::model::{KeyReply, PartyLinkLine, Picture, PictureCrop};
 
 mod answer;
 mod chat;
+mod key;
 mod lists;
 mod request;
 
 pub use self::answer::{Answer, SettingsSave, Then};
 pub use self::chat::{Attached, ChatAsk, ChatCall, ChatDone, Draft, NotAttached};
+pub use self::key::{KeyAsk, KeyOutcome, KeyRequestId};
 pub use self::lists::{Page, PageKind, Rows};
 pub use self::request::PartyRequest;
 
@@ -98,23 +99,18 @@ pub enum Effect {
     /// keystore from its recovery phrase. The phrase of another key is
     /// refused.
     RestoreSecret { phrase: String },
-    /// Make a passkey, or set up a hardware key, and make the identity
-    /// whose key it gives: the first run with a key that is not kept on
-    /// this device. The system's dialog opens.
-    CreateKeyIdentity { name: String, kind: KeyKind },
-    /// Ask a passkey or a hardware key for the identity it holds, on a
-    /// device that has none: "I already have a key". The user chooses the
-    /// credential in the system's dialog.
-    RestoreKeyIdentity { kind: KeyKind },
-    /// Ask the passkey or the hardware key on record for the key of the
-    /// identity: the passkey gives it back to this device's keystore, the
-    /// hardware key to this run. A key of another identity is refused.
-    UnlockKey { kind: KeyKind },
-    /// Make one more key of the identity in a passkey or on a hardware
-    /// key, and link it to the parties that are connected.
-    AddKey { kind: KeyKind },
-    /// End the request the system's dialog is open for.
-    CancelKey,
+    /// Ask a passkey or a hardware key for something. The system's dialog
+    /// opens, or the window follows the key itself.
+    AskKey { request: KeyRequestId, ask: KeyAsk },
+    /// Give the key that is being asked what the user answered it. The turn
+    /// does this itself, as it does the next one: neither waits in a queue,
+    /// which may be full.
+    AnswerKey {
+        request: KeyRequestId,
+        reply: KeyReply,
+    },
+    /// End a request to a key, whatever it waits for.
+    CancelKey { request: KeyRequestId },
     /// The client is signed in to a party: link the keys of the identity it does
     /// not hold yet.
     LinkKeys { session: SessionKey },
@@ -136,7 +132,8 @@ pub enum Effect {
     /// open, also when the shell gave the core no way to.
     OpenLink { address: String },
     /// Read the recovery phrase of the identity from this device's
-    /// keystore, to show it.
+    /// keystore, to show it. One of a key in a passkey is asked of the
+    /// passkey ([`KeyAsk::Reveal`]).
     ReadRecoveryPhrase,
     /// Set what the Voice and audio page sets of the engine's audio. The
     /// engine keeps it between runs itself.
@@ -317,17 +314,6 @@ impl Effect {
     }
 }
 
-/// Why a passkey or a hardware key was of no use.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum KeyFailure {
-    /// The system or the authenticator said no, or the user did.
-    Asked(AuthenticatorError),
-    /// The key it gave is not the key of the identity on record.
-    WrongKey,
-    /// It gave a key and the client could not keep it, as a sentence.
-    NotKept(String),
-}
-
 /// What the join dialog joins with.
 #[derive(Clone, PartialEq, Eq)]
 pub struct JoinTarget {
@@ -503,27 +489,17 @@ pub enum Outcome {
     IdentityRestored,
     /// Making or restoring the identity failed, as a sentence.
     IdentityFailed(String),
-    /// The identity was made, and its key is in a passkey or on a hardware
-    /// key. `words`: the recovery phrase of a key in a passkey, which the
-    /// passkey just gave and the user writes down next; `None` for a
-    /// hardware key, whose key has no phrase (doc 13, 6.7).
-    KeyIdentityCreated { words: Option<Vec<String>> },
-    /// A passkey or a hardware key did not do what it was asked for.
-    KeyFailed {
-        kind: KeyKind,
-        task: KeyTask,
-        failure: KeyFailure,
+    /// What came of a request to a passkey or a hardware key, or how far it
+    /// is. Of a request that is over it is no news.
+    Key {
+        request: KeyRequestId,
+        came: KeyOutcome,
     },
-    /// One more key of the identity was made: its id, and how far each
-    /// party is with it.
-    KeyAdded {
-        kind: KeyKind,
-        key: u32,
-        links: Vec<PartyLinkLine>,
-    },
-    /// A key of the identity is gone from every party and from this
+    /// How far each party is with a key of the identity that was added.
+    KeyLinks { key: u32, links: Vec<PartyLinkLine> },
+    /// This key of the identity is gone from every party and from this
     /// device, or the sentence that says why it is not.
-    KeyRemoved(Result<(), String>),
+    KeyRemoved(u32, Result<(), String>),
     /// "Use another identity": the identity is gone from this device, or
     /// why it is not.
     IdentityRemoved(Result<(), String>),

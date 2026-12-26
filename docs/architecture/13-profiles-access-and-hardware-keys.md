@@ -436,6 +436,27 @@ than one key.
   ([03](03-protocol-v2.md) section 4.1) and `account_key` the key that
   connection signed in with. The existing key may sign the same statement as
   an approval that can be shown to others; the server does not need it.
+- **A party that may hold a key is on record before it is asked.** The
+  answer to `LinkKey` can be lost: the connection breaks after the server
+  took the key, or the client ends in that moment. So the client writes the
+  party down first (`key_links`, with the time 0 for "asked, no answer") and
+  takes it off again only when the server refused the key or the request was
+  never sent. Until an answer is known the party counts as one that does not
+  hold the key where that is shown, and as one that may hold it where the
+  key is removed:
+  - "Remove" sends `UnlinkKey` to every party that holds the key or may
+    hold it, and refuses while one of them is not connected. A party that is
+    being asked at that moment answers first (or its request times out).
+    Until the removal ends the row's own "Remove" is dim and does nothing;
+  - the next connection asks the party again. "Conflict" then means that
+    some account has the key; the client looks with `ListKeys` whether it is
+    this one.
+
+  Two cases remain, and in both the key can stay valid at a party that is
+  not told. A power cut can take back the last writes of the client database,
+  so also a party that was written down a moment before. And a party that
+  was removed from the list takes its record with it, until the user joins
+  it again and it is asked again.
 - Roles, bans and history belong to the account, not to a key.
 - There is no global account, so linking is per server. The client keeps the
   list of the user's keys and offers to link the missing ones when it
@@ -505,6 +526,12 @@ What follows, and where this is less than 6.1 promises:
   offers for the cross-platform attachment; besides USB and NFC keys that
   can be a phone. The structures the client is built against cannot narrow
   it further.
+- **Who asks for the PIN.** On Windows a dialog of the system does. Where the
+  system has none, on a Mac, the client does it itself, step by step (7.5),
+  and sets a PIN on a key that has none: every credential of Parties needs
+  one. A key that wants its PIN changed first is not supported. The dialogs
+  are built; the part that talks to a key over USB is not there yet, so a
+  Mac offers no hardware keys so far.
 - **The switch "Always ask for hardware key"** of the Keys page is gone. It
   could not mean what it said: an identity on a hardware key asks for the
   key at each start whatever a setting says, since the key is derived from
@@ -628,19 +655,26 @@ documentation and from secondary reports, not from a test.
   PRF. Creation reports whether the new passkey supports it; if it does not,
   the client abandons that passkey, says so, and offers the other homes.
 - Where the system cannot do it at all, the option is not offered.
-- The association file means the project must own a domain and serve one
-  static file from it (question Q9; it is the only "service" this needs).
+- The association file means that `parties.app` must serve one static file
+  (D-50; it is the only "service" this needs).
+
+**The relying-party id is `parties.app`**, on every system and for good
+(decision D-50). It says whose credential one is: an authenticator that made
+a credential under this id shows it and answers with it for this id only. So
+the id is part of what an identity in a passkey or on a hardware key is made
+of, and another one would find none of them. It is written once, as
+`RELYING_PARTY_ID` in `parties_identity::passkey`; what each system makes of
+it (the origin in the client data on Windows) is derived from there. There is
+no second id to try: what was made under the placeholder of earlier builds
+is not found.
 
 **Windows, as built** (`apps/parties-desktop`, `os/windows/webauthn.rs` and
 `os/windows/win32/webauthn.rs`; written against `webauthn.h` and compiled,
 **never run against a real authenticator by its author**: the owner's first
 try is the test):
 
-- **The relying-party id is `parties.internal`**, a placeholder until Q9
-  names the domain. Windows takes it from a desktop application without an
-  association. Changing it later orphans every credential made before: the
-  constant is `RELYING_PARTY_ID` in `parties_identity::passkey`, and a change
-  needs the old id tried at unlock.
+- **The id is passed by the application.** Windows takes `parties.app` from a
+  desktop application without an association with the domain.
 - **Nothing is restricted for a passkey.** The attachment is "any", so the
   system's dialog offers what the system has: Windows Hello, a phone over
   the cross-device route, a security key, and each password manager that is
@@ -697,6 +731,76 @@ try is the test):
   lengths of the id and of the secret), and a failure with its `HRESULT` and
   the name `WebAuthNGetErrorName` gives it. Never the secret, the id, or
   anything derived from them.
+
+**How the client asks, as built** (`crates/parties-ui`, `live/authenticator.rs`).
+What differs between systems is behind one trait, `Authenticator`: `make` a
+credential and `ask` one for its secret, on a thread that may block. With each
+call comes a `KeyTalk`, the talk with the user while the call runs:
+
+| Direction | What |
+|---|---|
+| `tell`, to the window | A step (`KeyStep`): plug in, and whether the key was taken out; choose, and how many keys there are; the PIN, with why it is asked (first, wrong, finger failed) and the attempts left; a new PIN, with its least length and whether the one before was refused; take it out and put it back; a finger, and how many tries are left after one that was refused; a touch, and whether it is the second |
+| `hear`, to the authenticator | An answer (`KeyReply`): the PIN, a new PIN, "use the PIN instead". Or the end: the user cancelled, or nobody did anything for ten minutes. `hear` waits for a time the authenticator gives, so that it can look after its key meanwhile |
+
+- **An authenticator with dialogs of its own needs none of this.** The one of
+  Windows leaves the talk alone and is asked as before: the window shows one
+  wait, and Windows shows the rest.
+- **One that asks in the window** says so (`asks_in_window`). The dialog of
+  the window then follows the steps as they come, whatever their order; what
+  follows which is up to the key
+  ([hardware-key-on-mac.md](../design/specs/hardware-key-on-mac.md)). The two
+  calls of a new credential have one talk, and the second knows that it reads
+  what the first made, so the PIN is asked once for the two touches.
+- **What the system has not is not offered** (`has`): neither the home of a
+  new key, nor the way back in, nor "Add a passkey" on the Keys page.
+- **A cancel ends every step**, also while a PIN is waited for, and one
+  request runs at a time. The next one waits until the cancelled one has let
+  go of the key.
+- **Every request has an id** (`KeyRequestId`), and every step, answer and
+  failure carries it. What is said of a request that is over changes nothing
+  in the window: it was on its way while the user cancelled, and may arrive
+  when another key is being asked.
+- **A cancel or an answer, and never both.** Before anything of an answer is
+  stored the core is asked whether its request is still under way. If not,
+  nothing is stored; a credential that was just made is remembered, and the
+  next try reads it instead of making another. If it is, "Cancel" does nothing
+  for the moment the storing takes. A key that is added ends its request as it
+  is stored: the dialog goes on at once, and the parties are linked after that,
+  each with a line in "Passkey added".
+- **The user's words do not wait in a queue.** An answer and a cancel reach the
+  talk from the turn that asks for them. The queue of effects is bounded, and a
+  cancel it dropped would leave a key asked that nobody sees. An authenticator
+  with a dialog of its own is told to close it from the task that waits for it,
+  and again every quarter of a second until it has: the first word may come
+  before the dialog is open. Closing the client ends the request too.
+- **The numbers of a key are not trusted.** Attempts are shown as 1 to 8, the
+  least length as 4 to 63, the keys to choose from as 2 to 99.
+- **The PIN** is in the field of the window and nowhere in its state: the
+  state says that something is typed, and never what. On "Continue" it leaves
+  the field as a `parties_identity::pin::Pin`, which wipes itself and prints
+  nothing of itself, and goes to the authenticator in the answer. Hidden, it
+  cannot be copied or cut, and lurq's MCP tools see a mark for each character.
+  **While it is shown with the eye, they give the PIN itself**, as the text of
+  any other field (`src/mcp/tools/inspect.rs` and `semantics.rs` of lurq).
+  What is left in memory:
+  - lurq's text input holds the text as ordinary strings, with its undo steps,
+    and does not wipe them. The client replaces the field each time it is
+    emptied, which frees them.
+  - A PIN that was shown with the eye was laid out as it is, and lurq keeps
+    laid out texts, by their text, for the whole window and not for the field
+    (read in lurq 0.88.0: `src/layout/layout_engine/input_layout.rs` asks
+    `caret_positions` of `src/app/glyph_engine.rs`). Its text cache
+    (`src/app/glyph_engine/text_cache.rs`) looks for unused entries only once
+    it holds 1024, and it keeps short texts shaped besides, up to 4 MiB
+    (`shaped_texts.rs`, next to it). Such a PIN can stay in memory until the
+    client is closed. A hidden one is laid out as its mask.
+
+**A Mac, as built: the steps are there, the USB part is not.** The dialogs, the
+texts and the seam are written and tested with an authenticator that a test
+speaks for (`ScriptedAuthenticator`). What would talk to a key over USB
+(CTAP2) is **not written yet**, so the client gives the core no authenticator
+on a Mac, and there it offers neither hardware keys nor passkeys. Nothing of
+this has met a real security key, or run on a Mac.
 
 ### 7.6 What a server sees, and what a passkey does not give
 

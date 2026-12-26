@@ -98,3 +98,5 @@ restore-with-passkey-hint = Windows Hello, iCloud Keychain or your password mana
 restore-with-phrase-hint = 12 words, in their original order
 restore-with-key-file-hint = A key file exported from another device
 restore-with-hardware-key-hint = Plug in or tap your key
+# The same on a Mac, which has no reader to tap a key on.
+restore-with-hardware-key-hint-mac = Plug in your key
