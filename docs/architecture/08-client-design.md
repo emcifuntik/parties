@@ -4258,10 +4258,16 @@ implementations. What the table leaves open and the shell settles:
   "Do not disturb", chosen in the presence menu, is kept in the client
   database, silences every notification and the sounds of what others do,
   and is sent again to a party each time the client connects to it.
-  Channels have no setting of their own yet.
+  A sound of what others do is not started while the same one still plays
+  (`CuePlayer::play`): twelve messages at once, the most a server takes
+  from one member, are as loud as one, and others never take all the
+  voices of the player from the sounds of what the user does. Channels
+  have no setting of their own yet.
 - **What a mention is.** It is read from the unread markers of the engine:
-  a channel whose count of unread mentions rose while the session stayed
-  signed in. What a sign-in finds waiting is not news. The engine raises
+  a channel whose count of unread mentions rose, with a newer message,
+  while the session stayed signed in. What a sign-in finds waiting is not
+  news, and neither is a count that is back because the server refused to
+  take the channel as read. The engine raises
   the count in the chat on show too, and the window takes it back when it
   marks the message as read, so the shell asks the window which chat it
   shows (`LiveCore::chat_on_show`): with the window in front, a mention

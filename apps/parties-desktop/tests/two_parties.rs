@@ -13,8 +13,8 @@ use parties_desktop::services::fake::Fakes;
 use parties_proto::v2::{self, TrackKind, event::Body as Event};
 use parties_store::settings::{Key, Modifiers};
 use parties_ui::Command;
-use parties_ui::model::{self, Onboarding, PartyId, RoomId, View};
-use support::{STEP, TestServer, Wire, setup, shows, start};
+use parties_ui::model::{self, Onboarding, RoomId, View};
+use support::{STEP, TestServer, Wire, join_party, setup, shows, start};
 
 /// The voice state the owner sees of somebody else.
 fn others_voice(event: &Event, owner: u64) -> Option<v2::VoiceState> {
@@ -31,27 +31,6 @@ fn others_voice(event: &Event, owner: u64) -> Option<v2::VoiceState> {
 async fn let_go(fakes: &Fakes) {
     fakes.keys.release();
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-}
-
-/// Joins the party of `code` through the join dialog, and returns its id
-/// once it is in front.
-async fn join(model: &parties_ui::ShellModel, code: &str, parties: usize) -> PartyId {
-    let before = model.snapshot().switcher.view;
-    model.dispatch(Command::JoinWithCode);
-    model.join_code_dialog_signal().set(code.to_owned());
-    model.dispatch(Command::ContinueJoin);
-    let state = shows(model, "the party in front", |state| {
-        // A party is in the list a moment before it comes to the front.
-        state.home.parties.len() == parties
-            && matches!(state.switcher.view, View::Party(_))
-            && state.switcher.view != before
-            && !state.voice_rooms.is_empty()
-    })
-    .await;
-    let View::Party(id) = state.switcher.view else {
-        unreachable!();
-    };
-    id
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -83,7 +62,7 @@ async fn the_voice_controls_follow_the_room_when_another_party_is_in_front() {
     shows(&model, "Home", |state| state.onboarding.is_none()).await;
 
     // A room of the first party; then the second party in front.
-    let party_a = join(&model, &code_a, 1).await;
+    let party_a = join_party(&shell, code_a).await;
     let room = owner_a.voice_room();
     model.dispatch(Command::JoinRoom(RoomId(room)));
     shows(&model, "the user in the room", |state| {
@@ -95,7 +74,7 @@ async fn the_voice_controls_follow_the_room_when_another_party_is_in_front() {
             others_voice(event, owner_a_id).filter(|state| state.channel_id == room)
         })
         .await;
-    let party_b = join(&model, &code_b, 2).await;
+    let party_b = join_party(&shell, code_b).await;
     assert_ne!(party_a, party_b);
     let state = model.snapshot();
     assert_eq!(state.switcher.view, View::Party(party_b));

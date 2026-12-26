@@ -36,6 +36,11 @@
 //! only sign that it runs. "Do not disturb" silences what the switches are
 //! about, and nothing else.
 //!
+//! A sound of what others do is not started while the same one still plays:
+//! ten messages at once are heard as one, and as loud. The player of the
+//! cues sees to that (`parties_audio::sounds::CuePlayer::play`), whichever
+//! session asked.
+//!
 //! # When a notification is shown
 //!
 //! Only while the window is not the one in front, never while "Do not
@@ -49,27 +54,6 @@
 //! A share that falls behind is told as rarely as the engine says
 //! ([`KeepingUp::notices`]); the notice in the window has no switch.
 //!
-//! # What a mention is
-//!
-//! A mention is read from the unread markers the engine keeps for every
-//! channel, open or not: a channel whose count of unread mentions rose
-//! since the facts before was mentioned in. Only while the session stays
-//! signed in: the mentions a sign-in finds waiting are on the channel
-//! list, and are not news.
-//!
-//! The engine counts a mention in the chat on show like any other; the
-//! window takes it back a moment later, when it marks the message as read.
-//! Whether the count was seen in between is chance, so the facts say which
-//! chat the user looks at ([`SessionFacts::looked_at`]), and what is said
-//! there is no news, by a sound or otherwise. That holds for a window in
-//! front with this chat in its middle, wherever the list is scrolled to. A
-//! window in front on another page, in a voice room or on another channel
-//! shows the user nothing of the message: it has its sound, and no
-//! notification, since the window is in front.
-//!
-//! The notification names the channel and nobody else: the marker says how
-//! many, not who.
-//!
 //! Names in a notification are text of a server: they are shown as names,
 //! shortened to [`MAX_NAME_CHARS`], and never logged.
 
@@ -79,6 +63,7 @@ use parties_core::{KeepingUp, SessionState, ShareKind, SharePhase};
 use parties_proto::v2::TrackKind;
 
 mod cue;
+mod mention;
 mod notification;
 #[cfg(test)]
 mod switches;
@@ -125,6 +110,8 @@ pub struct SessionFacts {
     /// its name and how many. No more rows than the session mirrors
     /// channels.
     pub mentions: BTreeMap<u64, (String, u32)>,
+    /// The newest message of every channel that has one, by the ids of both.
+    pub newest: BTreeMap<u64, u64>,
     /// The channel whose chat the user looks at: it is in the middle of the
     /// window, and the window is the one in front. The engine does not
     /// know it; the shell does.
@@ -217,6 +204,11 @@ pub fn of_session(state: &SessionState, looked_at: Option<u64>) -> SessionFacts 
             .get(ShareKind::Screen)
             .map_or_else(KeepingUp::default, |share| share.keeping_up),
         mentions,
+        newest: state
+            .read_states
+            .values()
+            .map(|marker| (marker.channel_id, marker.last_message_id))
+            .collect(),
         looked_at,
     }
 }
@@ -347,20 +339,7 @@ pub fn changes(before: &Facts, after: &Facts) -> Vec<Happening> {
                     party: new.party.clone(),
                 });
             }
-            // A count that rose is a new mention. What a sign-in finds
-            // waiting is not: the channel list shows it. Nor is what the
-            // user sees being written.
-            let mentioned: Vec<String> = new
-                .mentions
-                .iter()
-                .filter(|(channel, _)| new.looked_at != Some(**channel))
-                .filter(|(channel, (_, count))| {
-                    old.mentions
-                        .get(channel)
-                        .is_none_or(|(_, before)| count > before)
-                })
-                .map(|(_, (name, _))| name.clone())
-                .collect();
+            let mentioned = mention::channels(old, new);
             if !mentioned.is_empty() {
                 happened.push(Happening::Mentioned {
                     party: new.party.clone(),
@@ -402,18 +381,8 @@ mod tests {
             sharing: false,
             keeping_up: KeepingUp::default(),
             mentions: BTreeMap::new(),
+            newest: BTreeMap::new(),
             looked_at: None,
-        }
-    }
-
-    /// A session with unread mentions in these channels.
-    fn mentioned(channels: &[(u64, &str, u32)]) -> SessionFacts {
-        SessionFacts {
-            mentions: channels
-                .iter()
-                .map(|(id, name, count)| (*id, ((*name).to_owned(), *count)))
-                .collect(),
-            ..session(None)
         }
     }
 
@@ -564,64 +533,6 @@ mod tests {
             cues(&before, &after),
             [Cue::JoinChannel, Cue::ServerDisconnected]
         );
-    }
-
-    #[test]
-    fn a_count_of_mentions_that_rose_is_a_mention() {
-        let none = one(session(None));
-        let once = one(mentioned(&[(7, "general", 1)]));
-        let twice = one(mentioned(&[(7, "general", 2), (8, "clips", 1)]));
-        let said = |channels: &[&str]| {
-            vec![Happening::Mentioned {
-                party: "Night Shift".to_owned(),
-                channels: channels.iter().map(|name| (*name).to_owned()).collect(),
-            }]
-        };
-        assert_eq!(changes(&none, &once), said(&["general"]));
-        // One more in a channel that had one, and the first in another.
-        assert_eq!(changes(&once, &twice), said(&["general", "clips"]));
-        // Reading them, and nothing new, is nothing.
-        assert_eq!(changes(&twice, &once), []);
-        assert_eq!(changes(&twice, &none), []);
-        assert_eq!(changes(&once, &once), []);
-        // What a sign-in finds waiting is not news, and neither is what a
-        // session that is gone had.
-        let found = changes(&Facts::new(), &once);
-        assert_eq!(found, [Happening::Connected]);
-        assert_eq!(changes(&once, &Facts::new()), [Happening::Disconnected]);
-        // One sound for each time the count rose, however many channels.
-        assert_eq!(cues(&none, &once), [Cue::Mentioned]);
-        assert_eq!(cues(&once, &twice), [Cue::Mentioned]);
-        assert_eq!(cues(&Facts::new(), &once), [Cue::ServerConnected]);
-    }
-
-    #[test]
-    fn a_mention_in_the_chat_the_user_looks_at_is_no_news() {
-        let looking = |channel, mentions: &[(u64, &str, u32)]| {
-            one(SessionFacts {
-                looked_at: Some(channel),
-                ..mentioned(mentions)
-            })
-        };
-        let quiet = looking(7, &[]);
-        // Said in the chat on show, and read a moment later.
-        let said = looking(7, &[(7, "general", 1)]);
-        assert_eq!(changes(&quiet, &said), []);
-        assert_eq!(changes(&said, &quiet), []);
-        // The same while the user is on another channel of the party.
-        let elsewhere = looking(8, &[(7, "general", 1)]);
-        assert_eq!(cues(&looking(8, &[]), &elsewhere), [Cue::Mentioned]);
-        // Both at once: the one they do not see is news.
-        let both = looking(7, &[(7, "general", 1), (8, "clips", 1)]);
-        assert_eq!(
-            changes(&quiet, &both),
-            [Happening::Mentioned {
-                party: "Night Shift".to_owned(),
-                channels: vec!["clips".to_owned()],
-            }]
-        );
-        // What was said there is no news either once the user looks away.
-        assert_eq!(changes(&said, &one(mentioned(&[(7, "general", 1)]))), []);
     }
 
     #[test]

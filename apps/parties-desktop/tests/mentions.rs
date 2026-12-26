@@ -14,8 +14,9 @@ use std::time::Duration;
 use parties_audio::sounds::Cue;
 use parties_desktop::services::fake::Fakes;
 use parties_proto::v2::{self, ChannelKind, client_frame::Body, response::Payload};
+use parties_server::net::wall_clock;
 use parties_ui::model::{
-    AppSwitch, CenterView, ChannelId, ListField, Presence, RoomId, ShellState, View,
+    AppSwitch, CenterView, ChannelId, ChatItem, ListField, Presence, RoomId, ShellState, View,
 };
 use parties_ui::{Command, ShellModel};
 use support::{TestServer, Wire, join_party, make_identity, setup, shows, soon, start, until};
@@ -23,18 +24,46 @@ use support::{TestServer, Wire, join_party, make_identity, setup, shows, soon, s
 /// Longer than the shell takes to notice that the user went elsewhere.
 const LOOKS_AGAIN: Duration = Duration::from_millis(1200);
 
-/// The owner writes one message in `channel` that mentions `user`.
-async fn mention(owner: &mut Wire, channel: u64, user: u64) {
+/// The owner writes one message in `channel`.
+async fn write(owner: &mut Wire, channel: u64, mentions: v2::Mentions) {
     let message = v2::SendMessage {
         channel_id: channel,
         text: "have a look".to_owned(),
-        mentions: Some(v2::Mentions {
-            user_ids: vec![user],
-            ..v2::Mentions::default()
-        }),
+        mentions: Some(mentions),
         ..v2::SendMessage::default()
     };
     owner.ok(Body::SendMessage(message)).await;
+}
+
+/// The owner writes one message in `channel` that mentions `user`.
+async fn mention(owner: &mut Wire, channel: u64, user: u64) {
+    let mentions = v2::Mentions {
+        user_ids: vec![user],
+        ..v2::Mentions::default()
+    };
+    write(owner, channel, mentions).await;
+}
+
+/// The owner writes one message in `channel` that mentions everyone.
+async fn mention_everyone(owner: &mut Wire, channel: u64) {
+    let mentions = v2::Mentions {
+        everyone: true,
+        ..v2::Mentions::default()
+    };
+    write(owner, channel, mentions).await;
+}
+
+/// The text channel every new server has.
+fn general(owner: &Wire) -> u64 {
+    let mut channels = owner.session.ready.channels.iter();
+    let text = channels.find(|channel| channel.kind == ChannelKind::Text as i32);
+    text.expect("a text channel").id
+}
+
+/// Every sound of a mention so far.
+fn mentions_played(fakes: &Fakes) -> usize {
+    let cues = fakes.cues.cues();
+    cues.iter().filter(|cue| **cue == Cue::Mentioned).count()
 }
 
 /// How many times the sound of a mention has played, once the shell has gone
@@ -53,8 +82,7 @@ async fn heard(model: &ShellModel, fakes: &Fakes) -> usize {
         })
         .await;
     }
-    let cues = fakes.cues.cues();
-    cues.iter().filter(|cue| **cue == Cue::Mentioned).count()
+    mentions_played(fakes)
 }
 
 /// The list shows `mentions` unread mentions in `channel`.
@@ -84,9 +112,7 @@ async fn a_mention_sounds_once_and_never_in_the_chat_the_user_looks_at() {
     let mut owner = Wire::claim(&server, 1).await;
     let code = owner.create_code().await;
     let room = RoomId(owner.voice_room());
-    let text = |channel: &&v2::Channel| channel.kind == ChannelKind::Text as i32;
-    let channels = &owner.session.ready.channels;
-    let general = channels.iter().find(text).expect("a text channel").id;
+    let general = general(&owner);
     let create = v2::CreateChannel {
         kind: ChannelKind::Text as i32,
         name: "random".to_owned(),
@@ -124,12 +150,7 @@ async fn a_mention_sounds_once_and_never_in_the_chat_the_user_looks_at() {
     mention(&mut owner, random, user).await;
     shows(&model, "two", waiting(random, 2)).await;
     assert_eq!(heard(&model, &fakes).await, 2);
-    let plain = v2::SendMessage {
-        channel_id: random,
-        text: "nobody in particular".to_owned(),
-        ..v2::SendMessage::default()
-    };
-    owner.ok(Body::SendMessage(plain)).await;
+    write(&mut owner, random, v2::Mentions::default()).await;
     mention(&mut owner, random, user).await;
     shows(&model, "three", waiting(random, 3)).await;
     assert_eq!(heard(&model, &fakes).await, 3);
@@ -166,11 +187,7 @@ async fn a_mention_sounds_once_and_never_in_the_chat_the_user_looks_at() {
     // Until it has, what comes in is read, as if the user were there.
     tokio::time::sleep(LOOKS_AGAIN).await;
     mention(&mut owner, random, user).await;
-    until("the sound", || {
-        let cues = fakes.cues.cues();
-        cues.iter().filter(|cue| **cue == Cue::Mentioned).count() == 6
-    })
-    .await;
+    until("the sound", || mentions_played(&fakes) == 6).await;
     assert!(fakes.notifier.shown().is_empty(), "a new client");
     // With its switch the system shows it, by the name of the channel.
     model.dispatch(Command::SetAppSwitch(AppSwitch::NoticeMentions, true));
@@ -254,4 +271,76 @@ async fn a_mention_sounds_once_and_never_in_the_chat_the_user_looks_at() {
     soon(shell.stop()).await;
     drop(owner);
     server.shutdown().await;
+}
+
+/// The chat in the middle of the window holds `count` messages of members.
+fn written(count: usize) -> impl Fn(&ShellState) -> bool {
+    move |state| {
+        let items = state.chat.items.iter();
+        let messages = items.filter(|item| matches!(item, ChatItem::Message(_)));
+        messages.count() == count
+    }
+}
+
+/// A server says which ids its channels have, so two parties may well have
+/// one with the same id. The user looks at the chat of one of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_chat_of_one_party_does_not_silence_the_other() {
+    let dirs = [(); 2].map(|()| tempfile::tempdir().expect("a directory"));
+    let now = wall_clock().0;
+    let server_a = TestServer::start_at(dirs[0].path(), 200, now);
+    let server_b = TestServer::start_at(dirs[1].path(), 201, now);
+    let mut owner_a = Wire::claim(&server_a, 1).await;
+    let mut owner_b = Wire::claim(&server_b, 2).await;
+    let channel = general(&owner_a);
+    assert_eq!(channel, general(&owner_b), "the same id in both");
+    let room = RoomId(owner_a.voice_room());
+
+    let data = tempfile::tempdir().expect("a directory");
+    let fakes = Fakes::new();
+    let shell = start(setup(data.path(), false), &fakes).await;
+    let model = shell.model();
+    make_identity(&shell).await;
+    let party_a = join_party(&shell, owner_a.create_code().await).await;
+    // In a room, so that the user's own mute sounds.
+    model.dispatch(Command::JoinRoom(room));
+    shows(&model, "the user in the room", |state| {
+        state.me.room.as_ref().is_some_and(|own| own.id == room)
+    })
+    .await;
+    let party_b = join_party(&shell, owner_b.create_code().await).await;
+
+    // The user reads the chat of the second party: a mention in the first
+    // sounds, one in the second does not.
+    read(&model, channel).await;
+    mention_everyone(&mut owner_a, channel).await;
+    until("the sound of the first party", || {
+        mentions_played(&fakes) == 1
+    })
+    .await;
+    mention_everyone(&mut owner_b, channel).await;
+    shows(&model, "the message of the second", written(1)).await;
+    assert_eq!(heard(&model, &fakes).await, 1);
+
+    // And the other way round.
+    model.dispatch(Command::ShowView(View::Party(party_a)));
+    shows(&model, "the first party", |state| {
+        state.switcher.view == View::Party(party_a)
+    })
+    .await;
+    read(&model, channel).await;
+    mention_everyone(&mut owner_b, channel).await;
+    until("the sound of the second party", || {
+        mentions_played(&fakes) == 2
+    })
+    .await;
+    mention_everyone(&mut owner_a, channel).await;
+    shows(&model, "the messages of the first", written(2)).await;
+    assert_eq!(heard(&model, &fakes).await, 2);
+    assert_ne!(party_a, party_b);
+
+    soon(shell.stop()).await;
+    drop((owner_a, owner_b));
+    server_a.shutdown().await;
+    server_b.shutdown().await;
 }

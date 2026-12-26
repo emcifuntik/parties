@@ -209,9 +209,9 @@ pub fn settings(world: &mut World) -> Res<()> {
                     "voice-test-microphone",
                     "voice-test-output",
                 ],
-                // A row like the rows of switches beside it; what it
-                // holds is a slider, which is dragged below.
-                inert: &["app-sound-volume-row"],
+                // The volume is a row like the switches beside it that holds
+                // a slider, dragged below. With the sound "Off" all are inert.
+                inert: &["app-sound-*"],
                 ..Screen::default()
             },
             &enter,
