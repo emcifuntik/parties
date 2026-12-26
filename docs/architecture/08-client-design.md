@@ -4528,8 +4528,8 @@ check of a `parties://` link and its wait for the end of the first run
   there has neither sound nor notification, wherever the chat is scrolled
   to. In front on another channel, on a voice room or on another page it
   has its sound. The notification names the channel and not the author,
-  which the marker does not say. A phone asks for no chat: it has no sound for
-  a mention, and shows its notifications only while the user is not at the
+  which the marker does not say. A phone asks for no chat: it plays no sound of
+  its own for a mention, and shows its notifications only while the user is not at the
   window.
 - **A key file** is, for now, the text file the backup step saves: the
   recovery phrase. Choosing it puts the words into the boxes of the phrase.
