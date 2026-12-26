@@ -7,15 +7,25 @@ use crate::limits::MAX_SETTING_TEXT_CHARS;
 /// What the App and notifications page edits.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppSettings {
-    /// Notify when someone mentions the user.
-    pub notify_mentions: bool,
-    /// Play a sound when someone joins the user's voice room.
-    pub notify_room_joins: bool,
-    /// Notify when a screen share or a camera goes live.
-    pub notify_streams: bool,
-    /// The name of the sound played with notifications.
+    /// Play a sound when someone mentions the user in a chat they are not
+    /// looking at.
+    pub sound_mentions: bool,
+    /// Play a sound when someone joins or leaves the user's voice room.
+    pub sound_room: bool,
+    /// Play a sound when a screen share or a camera of the room goes live.
+    pub sound_streams: bool,
+    /// Have the system say that someone mentioned the user.
+    pub notice_mentions: bool,
+    /// Have the system say that someone joined the user's voice room.
+    pub notice_room: bool,
+    /// Have the system say that a screen share or a camera of the room
+    /// went live.
+    pub notice_streams: bool,
+    /// Have the system say that the user's own share lags.
+    pub notice_own_stream: bool,
+    /// The name of the sound of the client, or [`defaults::NO_SOUND`].
     pub notification_sound: String,
-    /// The volume of notification sounds, in percent ([`VOLUME_RANGE`]).
+    /// The volume of the sounds, in percent ([`VOLUME_RANGE`]).
     pub notification_volume: u16,
     /// "Do not disturb": no notification and no sound of what others do,
     /// and the presence sent to every party the client connects to.
@@ -93,9 +103,13 @@ fn is_kept_emoji(emoji: &str) -> bool {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            notify_mentions: defaults::NOTIFY_MENTIONS,
-            notify_room_joins: defaults::NOTIFY_ROOM_JOINS,
-            notify_streams: defaults::NOTIFY_STREAMS,
+            sound_mentions: defaults::SOUND_MENTIONS,
+            sound_room: defaults::SOUND_ROOM,
+            sound_streams: defaults::SOUND_STREAMS,
+            notice_mentions: defaults::NOTICE_MENTIONS,
+            notice_room: defaults::NOTICE_ROOM,
+            notice_streams: defaults::NOTICE_STREAMS,
+            notice_own_stream: defaults::NOTICE_OWN_STREAM,
             notification_sound: defaults::NOTIFICATION_SOUND.to_owned(),
             notification_volume: defaults::VOLUME,
             do_not_disturb: defaults::DO_NOT_DISTURB,
@@ -114,9 +128,13 @@ impl Group for AppSettings {
     const PREFIX: &'static str = "app";
 
     fn fields(&mut self, access: &mut Access<'_>) {
-        access.bool("notify_mentions", &mut self.notify_mentions);
-        access.bool("notify_room_joins", &mut self.notify_room_joins);
-        access.bool("notify_streams", &mut self.notify_streams);
+        access.bool("sound_mentions", &mut self.sound_mentions);
+        access.bool("sound_room", &mut self.sound_room);
+        access.bool("sound_streams", &mut self.sound_streams);
+        access.bool("notice_mentions", &mut self.notice_mentions);
+        access.bool("notice_room", &mut self.notice_room);
+        access.bool("notice_streams", &mut self.notice_streams);
+        access.bool("notice_own_stream", &mut self.notice_own_stream);
         access.name(
             "notification_sound",
             &mut self.notification_sound,

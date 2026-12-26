@@ -19,7 +19,8 @@ use super::{
     icon::Icon,
     list_popup::opens_list,
     settings_app::{TALL_ROW, described_settings_card, setting},
-    settings_voice::{UNAVAILABLE, device_field, icon_text_button, note},
+    settings_voice::{device_field, icon_text_button, note},
+    unavailable::UNAVAILABLE,
 };
 use crate::{
     commands::Command,

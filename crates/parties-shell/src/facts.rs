@@ -20,53 +20,56 @@
 //! | The user muted or unmuted | `Mute`, `Unmute` |
 //! | The user deafened or undeafened (it says nothing about mute then) | `Deafen`, `Undeafen` |
 //! | Someone in the user's room started a screen share or a camera | `StreamStarted` |
-//! | The user's own screen share is live | `StreamStarted` |
-//! | A message mentioned the user | none: there is no cue for it |
+//! | The user's own screen share is live | `ShareLive`, the same sound |
+//! | A message mentioned the user, in a chat they do not look at | `Mentioned` |
 //! | The user's computer does not keep up with their share | none: a sound in the middle of a game says nothing |
 //!
-//! `ViewerJoined` is never played: the engine has no video yet, so nobody
-//! can watch the user. Cues play at the volume of the sounds of the
-//! settings; with the sound "Off" or at volume 0 none plays
-//! ([`cue_volume`]).
+//! `ViewerJoined` is never played: the engine does not say who watches the
+//! user. Cues play at the volume of the sounds of the settings; with the
+//! sound "Off" or at volume 0 none plays ([`cue_volume`]).
 //!
-//! The switches of the App page gate the sound as well as the notification
-//! ([`cue`]): "Someone joins your room" the sounds of others coming and
-//! going, "A stream started" the sound of a stream of others. A share of
-//! the user has its sound whatever they say: started by a shortcut from
-//! within a game, it is the only sign that it runs. "Do not disturb"
-//! silences both, and every notification: what the user does still has
-//! its sound.
+//! The card "Sounds" of the App page has a switch for each kind of what
+//! others do ([`SoundFor`]): a mention, somebody who joins the room or
+//! leaves it, a stream that starts. What the user does, connecting and
+//! disconnecting have their sound whatever the switches say. So has a
+//! share of the user: started by a shortcut from within a game, it is the
+//! only sign that it runs. "Do not disturb" silences what the switches are
+//! about, and nothing else.
+//!
+//! A sound of what others do is not started while the same one still plays:
+//! ten messages at once are heard as one, and as loud. The player of the
+//! cues sees to that (`parties_audio::sounds::CuePlayer::play`), whichever
+//! session asked. The share of the user is a cue of its own, so that a
+//! stream of somebody else that starts just before never takes its sound.
 //!
 //! # When a notification is shown
 //!
 //! Only while the window is not the one in front, never while "Do not
-//! disturb" is on, and only for what the App settings ask for
-//! ([`notification`]): someone joined the user's room
-//! ("Notify when someone joins my room"), a stream started ("Notify when a
-//! stream goes live"), a message mentioned the user ("Mentions").
+//! disturb" is on, and only for what the card "Notifications" asks for
+//! ([`NotifyFor`]): a mention, somebody who joined the user's room, a
+//! stream that started, a share of the user that falls behind. A new
+//! client asks for none of them. The two cards have nothing to do with
+//! each other: a switch of the one changes nothing of the other, and the
+//! sound "Off" shows no notification less.
 //!
-//! A share of the user that falls behind has no switch of its own: it is
-//! told while any of the three is on, and as rarely as the engine says
-//! ([`KeepingUp::notices`]).
-//!
-//! A mention is read from the unread markers the engine keeps for every
-//! channel, open or not: a channel whose count of unread mentions rose
-//! since the facts before was mentioned in. Only while the session stays
-//! signed in: the mentions a sign-in finds waiting are on the channel
-//! list, and are not news. The notification names the channel and nobody
-//! else: the marker says how many, not who.
+//! A share that falls behind is told as rarely as the engine says
+//! ([`KeepingUp::notices`]); the notice in the window has no switch.
 //!
 //! Names in a notification are text of a server: they are shown as names,
 //! shortened to [`MAX_NAME_CHARS`], and never logged.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use parties_audio::sounds::Cue;
 use parties_core::{KeepingUp, SessionState, ShareKind, SharePhase};
 use parties_proto::v2::TrackKind;
 
+mod cue;
+mod mention;
 mod notification;
+#[cfg(test)]
+mod switches;
 
+pub use self::cue::{SoundFor, cue, cue_volume};
 pub use self::notification::{Notification, NotifyFor, notification};
 
 /// The most characters of a name a notification shows.
@@ -108,6 +111,12 @@ pub struct SessionFacts {
     /// its name and how many. No more rows than the session mirrors
     /// channels.
     pub mentions: BTreeMap<u64, (String, u32)>,
+    /// The newest message of every channel that has one, by the ids of both.
+    pub newest: BTreeMap<u64, u64>,
+    /// The channel whose chat the user looks at: it is in the middle of the
+    /// window, and the window is the one in front. The engine does not
+    /// know it; the shell does.
+    pub looked_at: Option<u64>,
 }
 
 /// The facts of every session, by the engine's id of the session.
@@ -118,9 +127,9 @@ fn shown(name: &str) -> String {
     name.chars().take(MAX_NAME_CHARS).collect()
 }
 
-/// The facts of a session's state.
+/// The facts of a session's state, and of the chat of it the user looks at.
 #[must_use]
-pub fn of_session(state: &SessionState) -> SessionFacts {
+pub fn of_session(state: &SessionState, looked_at: Option<u64>) -> SessionFacts {
     let connected = state.connection.is_connected();
     let name_of = |user_id: u64| {
         state
@@ -196,6 +205,12 @@ pub fn of_session(state: &SessionState) -> SessionFacts {
             .get(ShareKind::Screen)
             .map_or_else(KeepingUp::default, |share| share.keeping_up),
         mentions,
+        newest: state
+            .read_states
+            .values()
+            .map(|marker| (marker.channel_id, marker.last_message_id))
+            .collect(),
+        looked_at,
     }
 }
 
@@ -246,7 +261,7 @@ pub enum Happening {
         /// Who shares, by name.
         names: Vec<String>,
     },
-    /// Messages mentioned the user.
+    /// Messages mentioned the user, in chats they do not look at.
     Mentioned {
         /// The session with the party, by the engine's id.
         session: u32,
@@ -333,18 +348,7 @@ pub fn changes(before: &Facts, after: &Facts) -> Vec<Happening> {
                     party: new.party.clone(),
                 });
             }
-            // A count that rose is a new mention. What a sign-in finds
-            // waiting is not: the channel list shows it.
-            let mentioned: Vec<String> = new
-                .mentions
-                .iter()
-                .filter(|(channel, (_, count))| {
-                    old.mentions
-                        .get(channel)
-                        .is_none_or(|(_, before)| count > before)
-                })
-                .map(|(_, (name, _))| name.clone())
-                .collect();
+            let mentioned = mention::channels(old, new);
             if !mentioned.is_empty() {
                 happened.push(Happening::Mentioned {
                     session: id,
@@ -355,44 +359,6 @@ pub fn changes(before: &Facts, after: &Facts) -> Vec<Happening> {
         }
     }
     happened
-}
-
-/// The cue of a happening; `None` for one that makes no sound, or whose
-/// sound the settings turned off.
-#[must_use]
-pub const fn cue(happening: &Happening, wanted: NotifyFor) -> Option<Cue> {
-    let others = !wanted.do_not_disturb;
-    Some(match happening {
-        Happening::Connected => Cue::ServerConnected,
-        Happening::Disconnected => Cue::ServerDisconnected,
-        Happening::JoinedRoom => Cue::JoinChannel,
-        Happening::LeftRoom => Cue::LeaveChannel,
-        Happening::OthersJoined { .. } if others && wanted.room_joins => Cue::UserJoined,
-        Happening::OthersLeft if others && wanted.room_joins => Cue::UserLeft,
-        Happening::Muted(true) => Cue::Mute,
-        Happening::Muted(false) => Cue::Unmute,
-        Happening::Deafened(true) => Cue::Deafen,
-        Happening::Deafened(false) => Cue::Undeafen,
-        Happening::ShareLive => Cue::StreamStarted,
-        Happening::StreamsStarted { .. } if others && wanted.streams => Cue::StreamStarted,
-        // The interface sounds have none for a mention, nor for a share
-        // that lags.
-        Happening::OthersJoined { .. }
-        | Happening::OthersLeft
-        | Happening::StreamsStarted { .. }
-        | Happening::Mentioned { .. }
-        | Happening::ShareBehind { .. } => return None,
-    })
-}
-
-/// The volume cues play at, as a slider position from 0 to 2, from the
-/// volume of the sounds in percent; `None` when the sounds are off or the
-/// volume is 0, which plays nothing.
-#[must_use]
-pub fn cue_volume(sounds: bool, percent: i32) -> Option<f32> {
-    let most = i32::from(*parties_store::settings::VOLUME_RANGE.end());
-    let percent = percent.clamp(0, most);
-    (sounds && percent > 0).then(|| percent as f32 / 100.0)
 }
 
 #[cfg(test)]

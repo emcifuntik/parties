@@ -931,7 +931,7 @@ fn the_settings_of_the_database_are_what_the_pages_show() {
     settings.video.share_bitrate_kbps = 7500;
     settings.video.codec = stored::CodecChoice::H265;
     settings.app.close_to_tray = false;
-    settings.app.notify_streams = true;
+    settings.app.notice_streams = true;
     settings.appearance.show_chat_images = false;
     settings.app.recent_emoji = vec!["\u{1f525}".to_owned()];
     // The Voice and audio page is the engine's.
@@ -960,7 +960,7 @@ fn the_settings_of_the_database_are_what_the_pages_show() {
     assert_eq!(state.video.codec, CodecChoice::H265);
     assert_eq!(state.video.camera_resolution, "1280 \u{d7} 720 (720p)");
     assert!(!state.app.is_on(AppSwitch::CloseToTray));
-    assert!(state.app.is_on(AppSwitch::NotifyStreams));
+    assert!(state.app.is_on(AppSwitch::NoticeStreams));
     assert!(!state.show_chat_images);
     assert_eq!(state.recent_emoji, ["\u{1f525}"]);
     assert_eq!(state.profile.display_name, "Mila");

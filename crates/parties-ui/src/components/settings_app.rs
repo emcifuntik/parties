@@ -1,14 +1,19 @@
-//! The App and notifications page of Settings: notifications, updates,
-//! start-up and window, diagnostics.
+//! The App and notifications page of Settings: sounds, notifications,
+//! language, updates, start-up and window, diagnostics.
 //!
 //! Its cards stand in two columns. Every card is a list of settings: a name
 //! and a line about it on the left, the control on the right, a hairline
-//! between two settings. "Do not disturb", chosen in the presence menu,
-//! is said under the title of Notifications: nothing of the card plays or
-//! shows while it is on.
+//! between two settings.
+//!
+//! Sounds and Notifications stand side by side, and their first three rows
+//! are level: an event is read across, heard on the left and shown on the
+//! right. The line under their titles says what holds for all of the card:
+//! that "Do not disturb", chosen in the presence menu, silences it, or
+//! that the sound is "Off". With "Off" the other rows of Sounds have
+//! nothing to act on; the switches go on showing what they are set to.
 
 use lurq::{
-    components::{Column, Rect, Row, Spacer, Stack},
+    components::{Button, Column, Rect, Row, Spacer, Stack},
     layout::Alignment,
     node::Element,
 };
@@ -22,6 +27,7 @@ use super::{
     slider::{percent_behind, slider},
     split,
     surface::FILL,
+    unavailable::Unavailable,
     updates_card::updates_card,
 };
 use crate::{
@@ -55,39 +61,64 @@ pub(crate) type Setting = (Element, f32);
 /// the button over the Updates card.
 pub(crate) fn app_cards(tokens: &Tokens, model: &ShellModel, features: Element) -> Column {
     let app = model.app();
-    let mut first = Column::new()
-        .spacing(PANEL_GAP)
-        .child(notifications(tokens, model, &app));
+    let sounds = sounds(tokens, model, &app);
+    let notifications = notifications(tokens, model, &app);
     // Only a program with more than one language has a choice to offer.
-    if let Some(language) = &app.language {
-        first = first.child(settings_card(
-            tokens,
-            "settings-language",
-            msg::app_language(),
-            vec![list_setting(
-                tokens,
-                model,
-                ("app-language", ListField::Language),
-                (msg::app_language_name(), msg::app_language_hint()),
-                Icon::Globe,
-                language,
-            )],
-        ));
+    let language = app
+        .language
+        .as_ref()
+        .map(|language| language_card(tokens, model, language));
+    let updates = app
+        .updates
+        .as_ref()
+        .map(|has| updates_card(tokens, model, &app.version, has, features));
+    let start_up = start_up(tokens, model, &app);
+    let diagnostics = diagnostics(tokens, model, &app);
+
+    let page = Column::new().id("settings-app").width(FILL);
+    // One column is not the two of them under each other: that would part
+    // Sounds from Notifications.
+    if tokens.fit.narrow {
+        return cards_under(
+            page,
+            [Some(sounds), Some(notifications), language, updates]
+                .into_iter()
+                .chain([Some(start_up), Some(diagnostics)]),
+        );
     }
-    if let Some(has) = &app.updates {
-        first = first.child(updates_card(tokens, model, &app.version, has, features));
-    }
-    Column::new().id("settings-app").width(FILL).child(split(
+    let columns = [
+        [Some(sounds), language, Some(diagnostics)],
+        [Some(notifications), updates, Some(start_up)],
+    ];
+    page.child(split(
         tokens,
         PANEL_GAP,
-        [
-            first,
-            Column::new()
-                .spacing(PANEL_GAP)
-                .child(start_up(tokens, model, &app))
-                .child(diagnostics(tokens, model, &app)),
-        ],
+        columns.map(|cards| cards_under(Column::new(), cards)),
     ))
+}
+
+/// `column` with the cards that there are, under each other.
+fn cards_under(column: Column, cards: impl IntoIterator<Item = Option<Stack>>) -> Column {
+    cards
+        .into_iter()
+        .flatten()
+        .fold(column.spacing(PANEL_GAP), Column::child)
+}
+
+fn language_card(tokens: &Tokens, model: &ShellModel, language: &str) -> Stack {
+    settings_card(
+        tokens,
+        "settings-language",
+        msg::app_language(),
+        vec![list_setting(
+            tokens,
+            model,
+            ("app-language", ListField::Language),
+            (msg::app_language_name(), msg::app_language_hint()),
+            Icon::Globe,
+            language,
+        )],
+    )
 }
 
 /// A card that is a list of settings with a hairline between them.
@@ -164,6 +195,11 @@ fn switch_setting(
     app: &AppSettings,
     which: AppSwitch,
 ) -> Setting {
+    let row = switch_row(tokens, model, app, which);
+    (row.into(), ROW)
+}
+
+fn switch_row(tokens: &Tokens, model: &ShellModel, app: &AppSettings, which: AppSwitch) -> Button {
     let on = app.is_on(which);
     let row = laid_out!(
         control(tokens).switched(on),
@@ -175,8 +211,11 @@ fn switch_setting(
     )
     .id(format!("app-{}", which.slug()))
     .on_click(model.command(Command::SetAppSwitch(which, !on)));
-    let row = if on { row.class("on") } else { row };
-    (row.into(), ROW)
+    let row = match which.spoken_name() {
+        Some(name) => row.called(&name),
+        None => row,
+    };
+    if on { row.class("on") } else { row }
 }
 
 /// A setting whose value comes from a list.
@@ -203,9 +242,45 @@ fn list_setting(
 }
 
 /// The volume of the sounds, in percent: as loud as voices can be.
-pub(crate) const SOUND_VOLUME_RANGE: (i32, i32) = (0, 200);
+const SOUND_VOLUME_RANGE: (i32, i32) = (0, 200);
 
-fn notifications(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stack {
+/// What the client plays, and how loud.
+fn sounds(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stack {
+    // "Off" is the stronger of the two: not even the user's own actions
+    // are heard then.
+    let hint = if !app.sounds {
+        msg::app_sounds_off()
+    } else if app.do_not_disturb {
+        msg::app_sounds_do_not_disturb()
+    } else {
+        msg::app_sounds_hint()
+    };
+    let switch = |which| {
+        let row = switch_row(tokens, model, app, which).unavailable_if(!app.sounds);
+        (row.into(), ROW)
+    };
+    described_settings_card(
+        tokens,
+        "settings-sounds",
+        (msg::app_sounds(), Some(hint)),
+        vec![
+            switch(AppSwitch::SoundMentions),
+            switch(AppSwitch::SoundRoom),
+            switch(AppSwitch::SoundStreams),
+            list_setting(
+                tokens,
+                model,
+                ("app-sound", ListField::NotificationSound),
+                (msg::app_sound(), msg::app_sound_hint()),
+                Icon::Speaker,
+                &app.notification_sound,
+            ),
+            sound_volume(tokens, model, app),
+        ],
+    )
+}
+
+fn sound_volume(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Setting {
     let volume = figures(text(
         TextRole::Caption,
         tokens.text_muted,
@@ -226,37 +301,29 @@ fn notifications(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stac
             .flex(1.0),
         )
         .child(percent_behind(volume));
+    let labels = (msg::app_sound_volume(), msg::app_sound_volume_hint());
+    let row = setting(tokens, labels, TextRole::Caption, slider, ROW)
+        .id("app-sound-volume-row")
+        .unavailable_if(!app.sounds);
+    (row.into(), ROW)
+}
+
+/// What the system shows while the window is not the one in front.
+fn notifications(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stack {
+    let hint = if app.do_not_disturb {
+        msg::app_notifications_do_not_disturb()
+    } else {
+        msg::app_notifications_hint()
+    };
     described_settings_card(
         tokens,
         "settings-notifications",
-        (
-            msg::app_notifications(),
-            app.do_not_disturb.then(msg::app_do_not_disturb),
-        ),
+        (msg::app_notifications(), Some(hint)),
         vec![
-            switch_setting(tokens, model, app, AppSwitch::NotifyMentions),
-            switch_setting(tokens, model, app, AppSwitch::NotifyRoomJoins),
-            switch_setting(tokens, model, app, AppSwitch::NotifyStreams),
-            list_setting(
-                tokens,
-                model,
-                ("app-sound", ListField::NotificationSound),
-                (msg::app_sound(), msg::app_sound_hint()),
-                Icon::Speaker,
-                &app.notification_sound,
-            ),
-            (
-                setting(
-                    tokens,
-                    (msg::app_sound_volume(), msg::app_sound_volume_hint()),
-                    TextRole::Caption,
-                    slider,
-                    ROW,
-                )
-                .id("app-sound-volume-row")
-                .into(),
-                ROW,
-            ),
+            switch_setting(tokens, model, app, AppSwitch::NoticeMentions),
+            switch_setting(tokens, model, app, AppSwitch::NoticeRoom),
+            switch_setting(tokens, model, app, AppSwitch::NoticeStreams),
+            switch_setting(tokens, model, app, AppSwitch::NoticeOwnStream),
         ],
     )
 }

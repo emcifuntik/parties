@@ -48,6 +48,7 @@ use super::{
     stream_picture::stream_picture,
     stream_strip::{GAP, STRIP, StreamStrip, StreamStripProps},
     surface::{FILL, surfaced, throwing},
+    unavailable::Unavailable,
 };
 use crate::{
     commands::Command,
@@ -625,15 +626,7 @@ fn sound_controls(tokens: &Tokens, model: &ShellModel, view: &StreamView) -> Row
             .shrink_order(-1)
             .shrink_limit(ShrinkLimit::Drop),
         );
-    if view.has_sound {
-        controls
-    } else {
-        controls
-            .opacity(0.45)
-            .class("inert")
-            .inert(true)
-            .pointer_events_none()
-    }
+    controls.unavailable_if(!view.has_sound)
 }
 
 /// The bar along the bottom: volume, who watches, and the buttons. A

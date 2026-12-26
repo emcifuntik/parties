@@ -133,10 +133,9 @@ fn the_rows_say_what_there_is_and_lead_there() {
     assert_eq!(rows(&phone), PAGES.map(|page| format!("phone-you-{page}")));
     assert_eq!(value(&mut phone, "voice"), None);
     assert_eq!(value(&mut phone, "keys").as_deref(), Some("1 key"));
-    assert_eq!(
-        value(&mut phone, "notifications").as_deref(),
-        Some("Mentions")
-    );
+    // A new client has the sounds of the desktop on, which a phone does not play.
+    assert!(phone.window.model.app().is_on(AppSwitch::SoundMentions));
+    assert_eq!(value(&mut phone, "notifications").as_deref(), Some("Off"));
     let light = phone.window.model.light().label();
     assert_eq!(value(&mut phone, "appearance").as_deref(), Some(light));
     assert_eq!(value(&mut phone, "storage").as_deref(), Some("214 MB"));
@@ -144,14 +143,21 @@ fn the_rows_say_what_there_is_and_lead_there() {
 
     phone.change(|state| {
         state.keys.keys = other_keys();
-        state.app.switches = vec![AppSwitch::NotifyStreams];
+        state.app.switches = vec![AppSwitch::NoticeStreams];
         state.storage.keeps_pictures = false;
     });
     assert_eq!(value(&mut phone, "keys").as_deref(), Some("3 keys"));
     assert_eq!(value(&mut phone, "notifications").as_deref(), Some("On"));
     assert_eq!(value(&mut phone, "storage"), None);
-    phone.change(|state| state.app.switches.clear());
-    assert_eq!(value(&mut phone, "notifications").as_deref(), Some("Off"));
+    for (switch, says) in [
+        (AppSwitch::NoticeRoom, "On"),
+        (AppSwitch::NoticeMentions, "Mentions"),
+        // It is on no page of the phone.
+        (AppSwitch::NoticeOwnStream, "Off"),
+    ] {
+        phone.change(|state| state.app.switches = vec![switch]);
+        assert_eq!(value(&mut phone, "notifications").as_deref(), Some(says));
+    }
 
     for (page, title, told) in [
         (
@@ -215,16 +221,24 @@ fn each_switch_of_the_notices_is_its_whole_row() {
     let tokens = tokens(&phone);
     phone.sent();
     assert!(!phone.exists("phone-not-disturbed"));
+    // None of a sound: a phone plays none of them. Nor of the own stream.
+    let switches = [
+        "phone-notice-mentions",
+        "phone-notice-room",
+        "phone-notice-streams",
+    ];
+    assert_eq!(ids(&phone, "phone-notice-"), switches);
+    assert_eq!(ids(&phone, "phone-sound"), [] as [String; 0]);
     assert_eq!(texts(&phone, "phone-notify-hint").len(), 1);
     for (which, name) in [
-        (AppSwitch::NotifyMentions, "Mentions"),
-        (AppSwitch::NotifyRoomJoins, "Someone joins your room"),
-        (AppSwitch::NotifyStreams, "A stream started"),
+        (AppSwitch::NoticeMentions, "Mentions"),
+        (AppSwitch::NoticeRoom, "Someone joins your room"),
+        (AppSwitch::NoticeStreams, "A stream started"),
     ] {
         let id = format!("phone-{}", which.slug());
         assert_eq!(texts(&phone, &id), [name]);
-        let was_on = phone.window.model.app().is_on(which);
-        for on in [!was_on, was_on] {
+        assert!(!phone.window.model.app().is_on(which), "{name} at first");
+        for on in [true, false] {
             // Its name is pressed, and the switch is what shows it.
             let (x, y, _, height) = phone.bounds(&id);
             phone.tap((x + 20.0, y + height / 2.0));
@@ -238,26 +252,26 @@ fn each_switch_of_the_notices_is_its_whole_row() {
             assert_eq!(fills(&mut phone, &id, (24.0, 24.0)), [tokens.switch_knob]);
         }
     }
-    let (x, y, width, height) = phone.bounds("phone-sound-volume");
-    phone.swipe(
-        (x + width / 2.0, y + height / 2.0),
-        (x + width, y + height / 2.0),
-    );
-    let volume = phone.window.model.sound_volume_signal().get();
-    assert!(volume > 150, "{volume}");
-    assert_eq!(
-        phone.window.text("phone-sound-volume-value"),
-        format!("{volume}%")
-    );
 
     phone.change(|state| state.app.do_not_disturb = true);
     let line = texts(&phone, "phone-not-disturbed");
-    assert_eq!(
-        line,
-        ["Do not disturb is on: no sounds or notices of others."]
-    );
+    assert_eq!(line, ["Do not disturb is on: no notifications are shown."]);
     let over = phone.bounds("phone-not-disturbed").1;
     assert!(over < phone.bounds("phone-notices-of").1);
+}
+
+/// What is said about a control only a build with the tools of the toolkit
+/// can read.
+#[cfg(feature = "mcp")]
+#[test]
+fn a_screen_reader_says_that_a_switch_is_about_a_notification() {
+    let mut phone = page(me(), "notifications");
+    let row = phone
+        .window
+        .tree
+        .get_element_by_id_mut("phone-notice-mentions");
+    let said = row.and_then(|row| row.description("a11y_name"));
+    assert_eq!(said.as_deref(), Some("Mentions, notification"));
 }
 
 // --- Appearance ---
@@ -497,7 +511,7 @@ fn the_keyboard_reaches_everything() {
         ),
         (
             "notifications",
-            &["phone-notify-mentions", "phone-sound-volume"],
+            &["phone-notice-mentions", "phone-notice-streams"],
         ),
         (
             "appearance",

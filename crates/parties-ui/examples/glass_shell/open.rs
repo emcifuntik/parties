@@ -146,6 +146,10 @@ pub fn open_at_start(model: &ShellModel, what: &str) {
         }
         // The overlay, as the switch of the App page and the hotkey show it.
         "overlay" => model.dispatch(Command::SetAppSwitch(AppSwitch::DiagnosticsOverlay, true)),
+        // The App page with the sound "Off", and of a user who asked not to
+        // be disturbed.
+        "sound-off" => model.apply(fixtures::app::with_sound_off(model.snapshot())),
+        "do-not-disturb" => model.apply(fixtures::app::with_do_not_disturb(model.snapshot())),
         // "key-unlock", "key-pin" and the others: a dialog about a key.
         key if key.starts_with("key-") => {
             let name = &key["key-".len()..];
@@ -166,7 +170,7 @@ pub fn open_at_start(model: &ShellModel, what: &str) {
              message-menu, picture-menu[-corner], viewer[-<state>], music, music-card, people-<count>, \
              people-<count>-music, strip-<streams>-<people>[-popped], quiet-members, newest-<count>, newest-quiet, \
              newest-some, pinned, search, reply, ten-files, diagnostics, \
-             share-diagnostics, overlay or key-<name>"
+             share-diagnostics, overlay, sound-off, do-not-disturb or key-<name>"
         )),
     }
 }

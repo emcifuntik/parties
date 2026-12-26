@@ -1,7 +1,7 @@
 //! A share the computer does not keep up with, in the whole client against
 //! a real server: the notice in the window comes once, the line under the
 //! stream stands while it lasts and is gone afterwards, and the system
-//! notifies only a user who looks at another program.
+//! notifies only a user who looks at another program and asked for it.
 //!
 //! The busy computer is an encoder that sleeps: nothing loads the machine,
 //! and no screen, card or window is opened. Real time: the share is behind
@@ -24,7 +24,7 @@ use parties_encdec::{
     Backend, Codec, CodecSet, CreateError, EncodeError, EncodedFrame, EncoderConfig,
     EncoderFactory, EncoderInfo, GpuFrame, Platform, Registry, VideoEncoder,
 };
-use parties_ui::model::{RoomId, ShellState, StreamSource, View};
+use parties_ui::model::{AppSwitch, RoomId, ShellState, StreamSource, View};
 use parties_ui::{Command, ShellModel};
 use parties_video::Codecs;
 use support::{
@@ -234,10 +234,34 @@ async fn a_share_that_falls_behind_is_told_in_the_window_and_outside_of_it() {
     .await;
     assert!(logged("handover_ms_max=") > 2, "the ten-second lines too");
 
-    // 2. Another share, and the user in their game.
+    // 2. Another share, and the user in their game. A new client has no
+    // notification for it, whatever else is on: the window says it alone.
+    for other in [
+        AppSwitch::NoticeMentions,
+        AppSwitch::NoticeRoom,
+        AppSwitch::NoticeStreams,
+    ] {
+        model.dispatch(Command::SetAppSwitch(other, true));
+    }
     model.dispatch(Command::ToggleStream(StreamSource::Screen));
     shows(&model, "no share", |state| note(state).is_none()).await;
     fakes.window.set_in_front(false);
+    share(&model).await;
+    busy.store(true, Ordering::Release);
+    shows(&model, "the notice again", |state| notices(state) == 1).await;
+    // By the time it left the system would long have been asked.
+    shows(&model, "the notice gone again", |state| notices(state) == 0).await;
+    assert_eq!(told(), 0, "nobody asked for it");
+    busy.store(false, Ordering::Release);
+    shows(&model, "the line gone again", |state| {
+        note(state) == Some("")
+    })
+    .await;
+
+    // 3. The same with its own switch.
+    model.dispatch(Command::SetAppSwitch(AppSwitch::NoticeOwnStream, true));
+    model.dispatch(Command::ToggleStream(StreamSource::Screen));
+    shows(&model, "no share", |state| note(state).is_none()).await;
     share(&model).await;
     busy.store(true, Ordering::Release);
     until("the notification", || told() == 1).await;

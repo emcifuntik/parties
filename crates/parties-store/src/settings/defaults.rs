@@ -63,16 +63,29 @@ pub const SHARE_AUDIO: bool = true;
 
 // --- App and notifications ---
 
-/// Mentions notify.
-pub const NOTIFY_MENTIONS: bool = true;
+/// A mention plays a sound.
+pub const SOUND_MENTIONS: bool = true;
 
-/// Someone joining the user's room plays a sound.
-pub const NOTIFY_ROOM_JOINS: bool = true;
+/// Someone joining or leaving the user's room plays a sound.
+pub const SOUND_ROOM: bool = true;
 
-/// A stream going live does not notify.
-pub const NOTIFY_STREAMS: bool = false;
+/// A stream going live plays a sound.
+pub const SOUND_STREAMS: bool = true;
 
-/// The sound played with notifications.
+/// The system says nothing of a mention. It says nothing at all in a new
+/// client: its notifications are for whoever turns one on.
+pub const NOTICE_MENTIONS: bool = false;
+
+/// The system does not say who joins the user's room.
+pub const NOTICE_ROOM: bool = false;
+
+/// The system does not say that a stream went live.
+pub const NOTICE_STREAMS: bool = false;
+
+/// The system does not say that the user's own share lags.
+pub const NOTICE_OWN_STREAM: bool = false;
+
+/// The sound of the client.
 pub const NOTIFICATION_SOUND: &str = "soft-chime";
 
 /// The sound that is none: the client plays no sound at all.

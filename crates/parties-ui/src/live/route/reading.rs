@@ -55,6 +55,12 @@ pub(super) fn drawn(view: &ViewState, data: &PartyData) -> bool {
             .is_some_and(|party| view.view == View::Party(PartyId(party)))
 }
 
+/// The chat the middle of the window draws ([`drawn`]), if it draws one.
+pub fn chat_on_show(view: &ViewState, sources: &Sources) -> Option<ChatKey> {
+    let (chat, session, _) = shown(view, sources)?;
+    drawn(view, &session.data).then_some(chat)
+}
+
 /// Follows the chat on show after every turn: forgets what belonged to the
 /// chat that was left, decides where the "new messages" rule goes, and
 /// tells the engine how far the user has read.

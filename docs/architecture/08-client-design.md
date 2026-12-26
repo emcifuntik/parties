@@ -2757,9 +2757,10 @@ in view: what comes while the user reads further up is read there too.
 Some of what the desktop has a phone does not have yet, and nothing on it
 offers it: links in messages to press (`LiveOptions::open_link` is not given,
 and an address is text), pasted pictures and files, moving a member to another
-room, the count of messages below the end of the list, the notification that
-the user's own share falls behind, and crash reports, which no phone client
-starts, so that its settings have no switch for them.
+room, the count of messages below the end of the list, the interface sounds,
+the notification that the user's own share falls behind, and crash reports,
+which no phone client starts. The settings of a phone have no switch for any
+of them: its page "Notifications" has the three about others (section 7).
 
 A text field takes its style from the theme of the application it is drawn
 in (`typography::text_input` and `text_area`), like every other text, so
@@ -3267,10 +3268,10 @@ has four parts, three of them pure:
   read." A turn
   reads what is kept from the engine, which holds the numbers in memory;
   a change of them starts a turn only while the page is in view. The
-  page is a page of its own because neither App and notifications (31
-  pixels left at the height the design is drawn at; a setting takes 68)
-  nor Appearance (8 pixels) has room for one more setting without
-  starting to scroll. A client whose engine was given no folder says
+  page is a page of its own because App and notifications is longer than
+  the window the design is drawn at already, and Appearance (8 pixels
+  left; a setting takes 68) has no room for one more without starting to
+  scroll. A client whose engine was given no folder says
   "Pictures are not kept on this computer" there and offers neither.
 - **Streams are state, frames are not.** The room the user is in lists
   the streams the session mirrors (who shares what, what was announced,
@@ -4486,23 +4487,50 @@ check of a `parties://` link and its wait for the end of the first run
 - **Cues and notifications.** The shell follows the engine's state and
   plays the cues where the C++ client plays them, on an output of its own
   that is open only while a cue sounds, until the engine's audio plays
-  them. A notification is shown for someone joining the user's room, for
-  a stream going live and for a message that mentions the user, when its
-  switch is on and the window is not in front. One for the user's own
-  share that falls behind (section 5.1) has no switch of its own: it is
-  shown while any of the three is on, and has no cue. A mention is read from the
-  unread markers of the engine: a channel whose count of unread mentions
-  rose while the session stayed signed in. The notification names the
-  channel and not the author, which the marker does not say; it has no
-  cue. Channels have no notification setting of their own yet, so there is
-  nothing for a mention to override. A switch gates the sound as well as
-  the notification: "Someone joins your room" the sounds of others coming
-  and going, "A stream started" the sound of a stream. The cues play at
-  the volume of their slider on the App page, and not at all with the
-  sound "Off". "Do not disturb", chosen in the presence menu, is kept in
-  the client database, silences every notification and the sounds of what
-  others do, and is sent again to a party each time the client connects to
-  it.
+  them. The App page has a card for what is heard and one for what the
+  system shows (`docs/design/specs/notification-settings.md`), and a
+  switch of the one changes nothing of the other:
+
+  | Happening | Sound | Notification |
+  |---|---|---|
+  | A message mentions the user | `sound_mentions` | `notice_mentions` |
+  | Somebody joins the user's room | `sound_room` | `notice_room` |
+  | Somebody leaves it | `sound_room` | None |
+  | A stream of somebody else starts in it | `sound_streams` | `notice_streams` |
+  | The user's own share falls behind (section 5.1) | None | `notice_own_stream` |
+  | What the user does, connecting, disconnecting | Always | None |
+
+  A new client has every sound on and every notification off: the owner's
+  word of 2026-12-26. A notification is shown only while the window is
+  not in front. The sounds play at the volume of their slider, and not at
+  all with the sound "Off", which leaves the notifications as they are.
+  "Do not disturb", chosen in the presence menu, is kept in the client
+  database, silences every notification and the sounds of what others do,
+  and is sent again to a party each time the client connects to it.
+  A sound of what others do is not started while the same one still plays
+  (`CuePlayer::play`): twelve messages at once, the most a server takes
+  from one member, are as loud as one, and others never take all the
+  voices of the player from the sounds of what the user does. The user's
+  own share sounds like a stream of somebody else and is a cue of its own
+  (`Cue::ShareLive`), so each is heard while the other still plays.
+  Channels have no setting of their own yet.
+  A phone has the same settings with the same defaults, and shows only the
+  switches of the three notifications about others: it plays no interface
+  sounds and shares nothing.
+- **What a mention is.** It is read from the unread markers of the engine:
+  a channel whose count of unread mentions rose, with a newer message,
+  while the session stayed signed in. What a sign-in finds waiting is not
+  news, and neither is a count that is back because the server refused to
+  take the channel as read. The engine raises
+  the count in the chat on show too, and the window takes it back when it
+  marks the message as read, so the shell asks the window which chat it
+  shows (`LiveCore::chat_on_show`): with the window in front, a mention
+  there has neither sound nor notification, wherever the chat is scrolled
+  to. In front on another channel, on a voice room or on another page it
+  has its sound. The notification names the channel and not the author,
+  which the marker does not say. A phone asks for no chat: it has no sound for
+  a mention, and shows its notifications only while the user is not at the
+  window.
 - **A key file** is, for now, the text file the backup step saves: the
   recovery phrase. Choosing it puts the words into the boxes of the phrase.
 - **Audio.** The shell gives the engine the audio devices of the machine,

@@ -373,7 +373,7 @@ the window free again after it; the client swiped away, also with the chooser op
 copied; a phone without room for a download, which is said, and the same download when there is room; the times after a change of the
 zone; Ctrl with A, C, V, X, Z and with a letter that has no command; a mention without the permission for notifications.
 
-**Not seen in the emulator:** a second try that goes on in the middle of a file (a test does it with a real server). **Not tried:** a stream as a notification, which is off until the user turns it on. Once in six tries the window stayed paler than it should be after a link had come during the first run;
+**Not seen in the emulator:** a second try that goes on in the middle of a file (a test does it with a real server). **Not tried:** a stream as a notification. Once in six tries the window stayed paler than it should be after a link had come during the first run;
 that is not explained and was not seen again.
 
 | Part | Rules | Java |
@@ -440,11 +440,15 @@ system, still has the link it once began with; that one is not opened again.
 **Notifications** tell of a mention, of somebody who joins the user's room and of a stream that begins in it, while the user is not at the
 window. When, is decided as on the desktop, by the settings of the client and "do not disturb".
 
+- Each of the three has a switch on the page "Notifications", and all are off in a new client, as on the desktop
+  ([08](08-client-design.md) section 7).
 - There is one for each party and each kind, and the next takes its place. All go when the user is at the window again.
 - Two channels, which the user finds in the settings of Android: "Mentions" makes a sound, "In your voice room" makes none.
 - A locked screen that hides private content shows no name. Names and texts are shortened and not logged. A tap opens the window, not the place.
-- The permission is the one asked for with the first room. Without it nothing is shown, and the rest goes on.
-- They come only while the application runs, which outside a voice room is not long (below). The sounds of the interface (`cues`) are not played.
+- The permission is the one asked for with the first room, for the notification of the call, whatever the three switches say.
+  Without it nothing is shown, and the rest goes on.
+- They come only while the application runs, which outside a voice room is not long (below). The sounds of the interface (`cues`) are not played,
+  so the page has no switch of a sound and no volume.
 
 **A secret on the screen**
 

@@ -228,7 +228,7 @@ Head "You" (`Display`). It scrolls:
 |---|---|---|
 | `Mic` "Voice and audio" | none (**differs**, section 9) | A15 |
 | `Key` "Keys" | `phone-keys-count` | A14 |
-| `Bell` "Notifications" | "Mentions" when that switch is on, else "On" / "Off" | section 10; drawn once the phone can notify |
+| `Bell` "Notifications" | "Mentions" when that switch is on, else "On" when one of the other two is, else "Off" | section 10; drawn once the phone can notify |
 | `Palette` "Appearance" | the name of the light | section 10 |
 | `Storage` "Storage" (**not drawn**) | what is in use | section 10 |
 | `Info` "About" | — | section 10 |
@@ -285,7 +285,7 @@ a setting. The switches for echo and gain are not on the phone: the phone does b
 | Page | What is on it | `settings_page` |
 |---|---|---|
 | Name and picture | picture 96 with "Change picture" and "Remove"; field "Display name"; `profile-picture-hint` | `Profile` |
-| Notifications | switch rows Mentions, Someone joins your room, A stream started; slider "Sound volume"; `phone-notify-hint`; while Do not disturb is on, `app-do-not-disturb` over them | `AppAndNotifications` |
+| Notifications | switch rows Mentions, Someone joins your room, A stream started, all three off in a new client; under them `phone-notify-hint`; while Do not disturb is on, `app-notifications-do-not-disturb` over them | `AppAndNotifications` |
 | Appearance | the eight lights as circles of 44, four in a row, the chosen one ringed, its name under them; switch rows "Reduce transparency", "Reduce motion", "Show images in chat" | `Appearance` |
 | Storage | "In use" with its value, button "Clear" plain | `Storage` |
 | About | "Version", "Build", and the language once there is more than one | none: view state |
@@ -295,6 +295,11 @@ are told to the state as `Profile`: neither needs anything of it. What needs a f
 picture of First start, attaching in the chat) is drawn only where the platform can choose one (`ShellModel::picks_files`), and
 "Notifications" only where it shows them (`ShellModel::notifies`). A picture can be removed without either. The name and the picture
 typed on First start are there again after "I already have a key" and back.
+
+**Notifications** has what a phone can do, of the two cards of the desktop (`notification-settings.md`). A phone plays none of the interface
+sounds, so there is no switch of a sound, no list of sounds and no "Sound volume". It shares nothing, so there is no "Your own stream lags".
+The names of the three are those of the desktop: `app-event-mentions`, `app-notice-room`, `app-event-streams`; a screen reader says
+`app-switch-of-notification`.
 
 Not on the phone: Hotkeys, Video and sharing (until the phone sends its camera), start with the system, minimised, tray, the overlay,
 the logs folder, and everything about updates: an application store does that.
@@ -397,7 +402,7 @@ never does, it wraps. A sheet higher than the window scrolls in itself.
 | Name, picture | `CommitDisplayName`, `ChangePicture`, `RemovePicture`; `SaveCrop`, `CancelCrop`, `ChooseAnotherPicture` |
 | Keys | `ShowRecoveryPhrase`, `KeyDialogCancel`, `RemoveKey(id)` (asks first) |
 | Voice | `sensitivity_signal()`, `output_volume_signal()`, `SetNoiseSuppression(bool)`, `TestMicrophone` |
-| Notifications | `SetAppSwitch(switch, bool)`, `sound_volume_signal()` |
+| Notifications | `SetAppSwitch(switch, bool)` with `NoticeMentions`, `NoticeRoom`, `NoticeStreams` |
 | Appearance | `SetLight(id)`, `SetBackdropBlur(bool)`, `SetReduceMotion(bool)`, `SetShowChatImages(bool)` |
 | Storage | `ClearPictureCache` |
 

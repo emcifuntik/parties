@@ -147,10 +147,9 @@ fn value(model: &ShellModel, page: OwnPage) -> Option<String> {
 
 /// Which notices the user gets, in a word.
 fn notices(app: &AppSettings) -> &'static str {
-    let others = [AppSwitch::NotifyRoomJoins, AppSwitch::NotifyStreams];
-    if app.is_on(AppSwitch::NotifyMentions) {
-        AppSwitch::NotifyMentions.title()
-    } else if others.into_iter().any(|switch| app.is_on(switch)) {
+    if app.is_on(AppSwitch::NoticeMentions) {
+        AppSwitch::NoticeMentions.title()
+    } else if notifications::NOTICES.iter().any(|which| app.is_on(*which)) {
         msg::phone_on()
     } else {
         msg::phone_off()

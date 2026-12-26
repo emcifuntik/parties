@@ -251,7 +251,8 @@ impl Harness {
         self.press_at(at, MouseButton::Left);
     }
 
-    fn press_at(&mut self, (x, y): (f32, f32), button: MouseButton) {
+    /// The same with any button.
+    pub fn press_at(&mut self, (x, y): (f32, f32), button: MouseButton) {
         self.tree.mouse_move(x, y);
         self.tree.mouse_down(x, y, button);
         self.tree.mouse_up(x, y, button);

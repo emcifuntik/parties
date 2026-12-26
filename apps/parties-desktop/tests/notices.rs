@@ -1,11 +1,13 @@
-//! Sounds and notifications against a real server: the switches of the App
-//! page gate the sound as well as the notification, the sounds play at the
-//! volume of their slider, and "Do not disturb" silences what others do,
-//! is kept, and is told to the party again on the next connect.
+//! Sounds and notifications against a real server: the App page has a card
+//! for each, and a switch of the one does nothing to the other. A new
+//! client has its sounds and asks the system to show nothing. The sounds
+//! play at the volume of their slider, and "Do not disturb" silences what
+//! others do, is kept, and is told to the party again on the next connect.
 //!
-//! The owner of the server comes into the user's room and leaves it on the
-//! wire. That nothing played is proved by a sound that must play after it:
-//! the user's own mute, which the shell hears of in order.
+//! The owner of the server comes into the user's room, leaves it and shares
+//! a screen on the wire. That nothing played is proved by a sound that must
+//! play after it: the user's own mute, which the shell hears of in order. A
+//! notification is shown in the same turn as the sound of the event.
 
 mod support;
 
@@ -14,9 +16,11 @@ use parties_desktop::services::fake::Fakes;
 use parties_desktop::shell::Shell;
 use parties_proto::v2::{self, client_frame::Body, event::Body as Event};
 use parties_store::settings::AppSettings;
-use parties_ui::Command;
-use parties_ui::model::{AppSwitch, Onboarding, Presence, RoomId, ShellState, View};
-use support::{POLL, STEP, TestServer, Wire, setup, shows, soon, start, until};
+use parties_ui::model::{AppSwitch, Presence, RoomId, ShellState, View};
+use parties_ui::{Command, ShellModel};
+use support::{
+    POLL, STEP, TestServer, Wire, join_party, make_identity, setup, shows, soon, start, until,
+};
 
 /// What the database holds of the App page, once `wanted` holds.
 async fn stored(shell: &Shell, what: &str, wanted: impl Fn(&AppSettings) -> bool) {
@@ -59,124 +63,232 @@ fn in_room(room: u64, people: usize) -> impl Fn(&ShellState) -> bool {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_switches_the_volume_and_do_not_disturb_gate_sounds_and_notices() {
-    let dir = tempfile::tempdir().expect("a directory");
-    let server = TestServer::start(dir.path());
-    let mut owner = Wire::claim(&server, 1).await;
-    let owner_id = owner.session.ready.owner_id;
-    let code = owner.create_code().await;
-    let room = owner.voice_room();
-    let join_voice = || {
-        Body::JoinVoice(v2::JoinVoice {
-            channel_id: room,
+/// Turns a switch of the App page.
+async fn turn(model: &ShellModel, switch: AppSwitch, on: bool) {
+    model.dispatch(Command::SetAppSwitch(switch, on));
+    shows(model, "the switch", |state| state.app.is_on(switch) == on).await;
+}
+
+/// The user in a voice room of the owner's party, who looks at another
+/// program.
+struct Scene {
+    server: TestServer,
+    owner: Wire,
+    room: u64,
+    data: tempfile::TempDir,
+    fakes: Fakes,
+    shell: Shell,
+    model: ShellModel,
+    /// The user's party.
+    party: parties_ui::model::PartyId,
+    /// The folder of the server.
+    _dir: tempfile::TempDir,
+}
+
+impl Scene {
+    async fn new() -> Self {
+        let dir = tempfile::tempdir().expect("a directory");
+        let server = TestServer::start(dir.path());
+        let mut owner = Wire::claim(&server, 1).await;
+        let code = owner.create_code().await;
+        let room = owner.voice_room();
+        let data = tempfile::tempdir().expect("a directory");
+        let fakes = Fakes::new();
+        let shell = start(setup(data.path(), false), &fakes).await;
+        let model = shell.model();
+        make_identity(&shell).await;
+        let party = join_party(&shell, code).await;
+        model.dispatch(Command::JoinRoom(RoomId(room)));
+        shows(&model, "the user in the room", in_room(room, 1)).await;
+        fakes.window.set_in_front(false);
+        Self {
+            server,
+            owner,
+            room,
+            data,
+            fakes,
+            shell,
+            model,
+            party,
+            _dir: dir,
+        }
+    }
+
+    /// The owner comes into the room.
+    async fn owner_comes(&mut self) {
+        let join = v2::JoinVoice {
+            channel_id: self.room,
             ..v2::JoinVoice::default()
+        };
+        self.owner.ok(Body::JoinVoice(join)).await;
+        shows(&self.model, "the owner here", in_room(self.room, 2)).await;
+    }
+
+    /// The owner leaves the room.
+    async fn owner_goes(&mut self) {
+        self.owner.ok(Body::LeaveVoice(v2::LeaveVoice {})).await;
+        shows(&self.model, "the owner gone", in_room(self.room, 1)).await;
+    }
+
+    /// Mutes or unmutes, waits for the sound of it, and returns every sound
+    /// since `played`: that one is the last of them.
+    ///
+    /// The shell and the window read the engine each at its own pace: two
+    /// events are two for the shell only when it was asked in between.
+    async fn sounds_since(&self, played: usize) -> Vec<(Cue, f32)> {
+        let muted = self.model.snapshot().me.muted;
+        let own = if muted { Cue::Unmute } else { Cue::Mute };
+        self.model.dispatch(Command::ToggleMute);
+        until("the sound of the user's own mute", || {
+            self.fakes.cues.cues()[played..].contains(&own)
         })
-    };
+        .await;
+        let mut sounds = self.fakes.cues.played()[played..].to_vec();
+        let last = sounds.pop().expect("the sound of the mute");
+        assert_eq!(last.0, own);
+        sounds
+    }
 
-    let data = tempfile::tempdir().expect("a directory");
-    let fakes = Fakes::new();
-    let shell = start(setup(data.path(), false), &fakes).await;
-    let model = shell.model();
-    model.onboarding_name_signal().set("Mila".to_owned());
-    model.dispatch(Command::CreateIdentity);
-    shows(&model, "the recovery phrase", |state| {
-        matches!(state.onboarding, Some(Onboarding::Backup(_)))
-    })
-    .await;
-    model.dispatch(Command::SetPhraseWritten(true));
-    model.dispatch(Command::FinishBackup);
-    shows(&model, "Home", |state| state.onboarding.is_none()).await;
-    model.dispatch(Command::JoinWithCode);
-    model.join_code_dialog_signal().set(code);
-    model.dispatch(Command::ContinueJoin);
-    let state = shows(&model, "the party", |state| {
-        matches!(state.switcher.view, View::Party(_)) && !state.voice_rooms.is_empty()
-    })
-    .await;
-    let View::Party(party) = state.switcher.view else {
-        unreachable!();
-    };
-    model.dispatch(Command::JoinRoom(RoomId(room)));
-    shows(&model, "the user in the room", in_room(room, 1)).await;
-    // The user looks at another program: what happens is notified.
-    fakes.window.set_in_front(false);
+    fn played(&self) -> usize {
+        self.fakes.cues.played().len()
+    }
 
-    // 1. Somebody comes: a sound and a notice, as the switch is on.
-    owner.ok(join_voice()).await;
-    until("the sound of somebody coming", || {
-        fakes.cues.cues().contains(&Cue::UserJoined)
-    })
-    .await;
-    until("the notice of somebody coming", || {
-        fakes
-            .notifier
-            .shown()
+    fn notices(&self) -> usize {
+        self.fakes.notifier.shown().len()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_client_is_heard_and_asks_the_system_to_show_nothing() {
+    let mut scene = Scene::new().await;
+    let played = scene.played();
+    scene.owner_comes().await;
+    assert_eq!(scene.sounds_since(played).await, [(Cue::UserJoined, 1.0)]);
+    let share = Body::PublishTrack(v2::PublishTrack {
+        kind: v2::TrackKind::Screen as i32,
+        codec: v2::VideoCodec::H264 as i32,
+        width: 1280,
+        height: 720,
+        ..v2::PublishTrack::default()
+    });
+    let played = scene.played();
+    scene.owner.ok(share).await;
+    shows(&scene.model, "the owner's stream", |state| {
+        state
+            .voice_rooms
             .iter()
-            .any(|notice| notice.body.contains("joined"))
+            .any(|room| !room.streams.is_empty())
     })
     .await;
+    assert_eq!(
+        scene.sounds_since(played).await,
+        [(Cue::StreamStarted, 1.0)]
+    );
+    let played = scene.played();
+    scene.owner_goes().await;
+    assert_eq!(scene.sounds_since(played).await, [(Cue::UserLeft, 1.0)]);
+    assert_eq!(scene.notices(), 0, "{:?}", scene.fakes.notifier.shown());
 
-    // 2. The switch off: no sound and no notice for coming or going. The
-    // slider of the volume counts at once, and is kept.
-    model.dispatch(Command::SetAppSwitch(AppSwitch::NotifyRoomJoins, false));
-    shows(&model, "the switch off", |state| {
-        !state.app.is_on(AppSwitch::NotifyRoomJoins)
-    })
-    .await;
+    soon(scene.shell.stop()).await;
+    drop(scene.owner);
+    scene.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sound_and_its_notification_have_a_switch_each() {
+    let mut scene = Scene::new().await;
+    let model = scene.model.clone();
+
+    // 1. Both on: a sound and a notice.
+    turn(&model, AppSwitch::NoticeRoom, true).await;
+    let played = scene.played();
+    scene.owner_comes().await;
+    assert_eq!(scene.sounds_since(played).await, [(Cue::UserJoined, 1.0)]);
+    let shown = scene.fakes.notifier.shown();
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(shown[0].body.contains("joined"), "{shown:?}");
+
+    // 2. The sound off, the notification on: a notice, and nothing is
+    // heard of coming or going.
+    turn(&model, AppSwitch::SoundRoom, false).await;
+    let played = scene.played();
+    scene.owner_goes().await;
+    assert_eq!(scene.sounds_since(played).await, []);
+    let played = scene.played();
+    scene.owner_comes().await;
+    assert_eq!(scene.sounds_since(played).await, []);
+    assert_eq!(scene.notices(), 2);
+
+    // 3. The other way round. The slider of the volume counts at once, and
+    // is kept.
+    turn(&model, AppSwitch::SoundRoom, true).await;
+    turn(&model, AppSwitch::NoticeRoom, false).await;
     model.sound_volume_signal().set(50);
-    let (played, notices) = (fakes.cues.played().len(), fakes.notifier.shown().len());
-    owner.ok(Body::LeaveVoice(v2::LeaveVoice {})).await;
-    shows(&model, "the owner gone", in_room(room, 1)).await;
-    owner.ok(join_voice()).await;
-    shows(&model, "the owner back", in_room(room, 2)).await;
-    model.dispatch(Command::ToggleMute);
-    until("the sound of the mute", || {
-        fakes.cues.cues()[played..].contains(&Cue::Mute)
+    let played = scene.played();
+    scene.owner_goes().await;
+    assert_eq!(scene.sounds_since(played).await, [(Cue::UserLeft, 0.5)]);
+    let played = scene.played();
+    scene.owner_comes().await;
+    assert_eq!(scene.sounds_since(played).await, [(Cue::UserJoined, 0.5)]);
+    assert_eq!(scene.notices(), 2);
+    stored(&scene.shell, "the volume", |app| {
+        app.notification_volume == 50
     })
     .await;
-    assert_eq!(fakes.cues.played()[played..], [(Cue::Mute, 0.5)]);
-    assert_eq!(fakes.notifier.shown().len(), notices);
-    stored(&shell, "the volume", |app| app.notification_volume == 50).await;
 
-    // 3. "Do not disturb", with the switch on again: nothing of others,
-    // and the user's own unmute still sounds. It is kept, and the party
-    // hears of it.
-    model.dispatch(Command::SetAppSwitch(AppSwitch::NotifyRoomJoins, true));
+    soon(scene.shell.stop()).await;
+    drop(scene.owner);
+    scene.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn do_not_disturb_silences_others_and_is_kept() {
+    let mut scene = Scene::new().await;
+    let model = scene.model.clone();
+    let owner_id = scene.owner.session.ready.owner_id;
+    turn(&model, AppSwitch::NoticeRoom, true).await;
+    turn(&model, AppSwitch::SoundStreams, false).await;
+
+    // With both switches of the room on nothing of others is told, and the
+    // user's own mute still sounds. It is kept, and the party hears of it.
     model.dispatch(Command::SetPresence(Presence::DoNotDisturb));
-    owner
+    scene
+        .owner
         .event(
             "do not disturb",
             others_presence(owner_id, v2::Presence::DoNotDisturb),
         )
         .await;
     shows(&model, "do not disturb on the page", |state| {
-        state.app.do_not_disturb && state.app.is_on(AppSwitch::NotifyRoomJoins)
+        state.app.do_not_disturb
+            && state.app.is_on(AppSwitch::NoticeRoom)
+            && state.app.is_on(AppSwitch::SoundRoom)
     })
     .await;
-    stored(&shell, "do not disturb", |app| app.do_not_disturb).await;
-    let (played, notices) = (fakes.cues.played().len(), fakes.notifier.shown().len());
-    owner.ok(Body::LeaveVoice(v2::LeaveVoice {})).await;
-    shows(&model, "the owner gone", in_room(room, 1)).await;
-    owner.ok(join_voice()).await;
-    shows(&model, "the owner back", in_room(room, 2)).await;
-    model.dispatch(Command::ToggleMute);
-    until("the sound of the unmute", || {
-        fakes.cues.cues()[played..].contains(&Cue::Unmute)
-    })
-    .await;
-    assert_eq!(fakes.cues.played()[played..], [(Cue::Unmute, 0.5)]);
-    assert_eq!(fakes.notifier.shown().len(), notices);
-    soon(shell.stop()).await;
+    stored(&scene.shell, "do not disturb", |app| app.do_not_disturb).await;
+    let played = scene.played();
+    scene.owner_comes().await;
+    assert_eq!(scene.sounds_since(played).await, []);
+    let played = scene.played();
+    scene.owner_goes().await;
+    assert_eq!(scene.sounds_since(played).await, []);
+    assert_eq!(scene.notices(), 0);
+    soon(scene.shell.stop()).await;
 
-    // 4. The next run: the user is "Do not disturb" before any party is
-    // connected, and the party is told so when it is.
+    // The next run: the user is "Do not disturb" before any party is
+    // connected, and the party is told so when it is. The switches are as
+    // they were left, each of them.
     let again = Fakes::new();
-    let shell = start(setup(data.path(), false), &again).await;
+    let shell = start(setup(scene.data.path(), false), &again).await;
     let model = shell.model();
     assert_eq!(model.snapshot().me.presence, Presence::DoNotDisturb);
-    model.dispatch(Command::ShowView(View::Party(party)));
-    owner
+    let app = model.app();
+    let on = |switch| app.is_on(switch);
+    assert!(on(AppSwitch::NoticeRoom) && !on(AppSwitch::NoticeStreams));
+    assert!(on(AppSwitch::SoundRoom) && !on(AppSwitch::SoundStreams));
+    model.dispatch(Command::ShowView(View::Party(scene.party)));
+    scene
+        .owner
         .event(
             "do not disturb again",
             others_presence(owner_id, v2::Presence::DoNotDisturb),
@@ -184,6 +296,6 @@ async fn the_switches_the_volume_and_do_not_disturb_gate_sounds_and_notices() {
         .await;
     soon(shell.stop()).await;
 
-    drop(owner);
-    server.shutdown().await;
+    drop(scene.owner);
+    scene.server.shutdown().await;
 }

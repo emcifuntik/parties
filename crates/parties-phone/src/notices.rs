@@ -157,9 +157,12 @@ pub async fn follow(
         display,
         attended: Mutex::new(said.borrow_and_update().attended),
     };
-    let shows = parties_shell::follow(state, |happenings| {
+    // Which chat the user looks at matters only while they are at the window:
+    // nothing is shown then, and a phone plays none of the interface sounds.
+    let looked_at = || None;
+    let shows = parties_shell::follow(state, looked_at, |happenings| {
         if !happenings.is_empty() {
-            let wanted = NotifyFor::of(&model.app());
+            let wanted = NotifyFor::from(&model.app());
             for happening in happenings {
                 board.happened(happening, wanted);
             }
@@ -181,8 +184,9 @@ mod tests {
 
     const ALL: NotifyFor = NotifyFor {
         mentions: true,
-        room_joins: true,
+        room: true,
         streams: true,
+        own_stream: true,
         do_not_disturb: false,
     };
 

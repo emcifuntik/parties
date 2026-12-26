@@ -149,7 +149,17 @@ fn somebody_who_joins_the_room_is_told_while_the_user_is_away() {
     create_identity(&client);
     let state = join(&client, &link);
     let model = client.model();
-    model.dispatch(Command::SetAppSwitch(AppSwitch::NotifyRoomJoins, true));
+    let notices = [
+        AppSwitch::NoticeMentions,
+        AppSwitch::NoticeRoom,
+        AppSwitch::NoticeStreams,
+    ];
+    let app = model.app();
+    assert!(
+        !notices.into_iter().any(|which| app.is_on(which)),
+        "all off"
+    );
+    model.dispatch(Command::SetAppSwitch(AppSwitch::NoticeRoom, true));
     model.dispatch(Command::JoinRoom(state.voice_rooms[0].id));
     shows(&client, "the room", in_room);
 

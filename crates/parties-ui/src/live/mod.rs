@@ -933,24 +933,6 @@ impl LiveCore {
         self.shared.notice(&self.model, failed, text);
     }
 
-    /// Whether somebody looks at the window: it is shown and has the
-    /// focus. The shell says so when that changes. While nobody looks,
-    /// what arrives in the chat on show is not marked as read. A core that
-    /// is never told assumes that somebody always looks.
-    pub fn set_attended(&self, attended: bool) {
-        self.shared.set_attended(&self.model, attended);
-    }
-
-    /// Whether the window is on the screen: not hidden in the tray and
-    /// not minimised, whether or not it has the focus. The shell says so
-    /// when that changes. The saved parties are asked how they are only
-    /// while Home is on show in a window that is on the screen: a window
-    /// nobody can see asks nobody anything. A core that is never told
-    /// assumes that the window is always on the screen.
-    pub fn set_shown(&self, shown: bool) {
-        self.shared.set_shown(&self.model, shown);
-    }
-
     /// Says that the text the shell is putting into the address field of
     /// the join dialog is a link that was opened outside the window: in a
     /// browser, in a chat of another program, on the command line. The

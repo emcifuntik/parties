@@ -4,18 +4,19 @@
 use parties_update::FeatureName;
 
 use crate::model::{
-    AppSettings, AppSwitch, FeatureList, FeatureRow, ShellState, UpdateChannel, UpdateState,
-    Updates,
+    AppSettings, AppSwitch, FeatureList, FeatureRow, Presence, ShellState, UpdateChannel,
+    UpdateState, Updates,
 };
 use crate::view_model::ShellModel;
 use crate::{l10n, msg};
 
-/// The page as the design has it: a client without an updater.
+/// The page as the design has it: a new client, without an updater.
 pub(super) fn glass() -> AppSettings {
     AppSettings {
         switches: vec![
-            AppSwitch::NotifyMentions,
-            AppSwitch::NotifyRoomJoins,
+            AppSwitch::SoundMentions,
+            AppSwitch::SoundRoom,
+            AppSwitch::SoundStreams,
             AppSwitch::StartWithSystem,
             AppSwitch::CloseToTray,
             AppSwitch::CrashReports,
@@ -30,6 +31,20 @@ pub(super) fn glass() -> AppSettings {
         updates: None,
         reports_crashes: true,
     }
+}
+
+/// `state` with the sound of the client "Off", as the list of sounds has it.
+pub fn with_sound_off(mut state: ShellState) -> ShellState {
+    state.app.sounds = false;
+    msg::app_sound_off().clone_into(&mut state.app.notification_sound);
+    state
+}
+
+/// `state` of a user who asked not to be disturbed.
+pub fn with_do_not_disturb(mut state: ShellState) -> ShellState {
+    state.app.do_not_disturb = true;
+    state.me.presence = Presence::DoNotDisturb;
+    state
 }
 
 /// A client with an updater that follows Stable and found `state`.

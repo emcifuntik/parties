@@ -16,6 +16,7 @@ use core::time::Duration;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use parties_core::limits::LIMIT_RECOVERY;
 use parties_core::video::{
     Codec, DisplayFrame, OpenedSource, Scale, SourceError, SyntheticSources,
 };
@@ -1401,7 +1402,7 @@ async fn a_refused_share_lowers_its_rate(path: Path, [server, owner, member]: [u
     .await;
     let refused_at = std::time::Instant::now();
     let refused_us = parties_video::clock::now_us();
-    let keyframes_before = sent(&jonas).keyframes_sent;
+    let before = sent(&jonas);
 
     // The share is told, whatever the path: the first refusal of a track
     // at once, so within a round trip, and never later than the second the
@@ -1445,34 +1446,38 @@ async fn a_refused_share_lowers_its_rate(path: Path, [server, owner, member]: [u
     }
 
     // It lowers its rate until the server refuses nothing more: 420 kbit/s
-    // still makes 1050, 294 makes 735. Fifteen seconds bound it; five
-    // quiet seconds are the end.
+    // still makes 1050, 294 makes 735. The end is five quiet seconds under
+    // the 750 that pass, and not above them: a busy machine lets fewer
+    // frames out, and the refusal that is due at 420 comes later than that.
     let mut refused = limited();
     let mut quiet_since = std::time::Instant::now();
-    while quiet_since.elapsed() < Duration::from_secs(5) {
-        assert!(
-            refused_at.elapsed() < Duration::from_secs(20),
-            "the server still refuses frames: {refused}"
-        );
+    let mut settled = before.frames_sent;
+    let mut passes = false;
+    while !passes || quiet_since.elapsed() < Duration::from_secs(5) {
+        // A ceiling rises again after this long: no refusal came in time.
+        assert!(quiet_since.elapsed() < LIMIT_RECOVERY, "over 750 still");
         tokio::time::sleep(Duration::from_millis(50)).await;
         let now = limited();
         if now != refused {
             refused = now;
             quiet_since = std::time::Instant::now();
+            settled = sent(&jonas).frames_sent;
         }
         // Never above the clamp, whatever happens.
         if let Some(ceiling) = jonas.handle.video_diagnostics().ceiling(ShareKind::Screen) {
             assert!(ceiling.bitrate_bps <= clamp.bitrate_bps && ceiling.fps <= clamp.fps);
+            assert!(ceiling.refusals <= 4, "still refused: {ceiling:?}");
+            passes = u64::from(ceiling.bitrate_bps) * 250 / 100 <= 750_000;
         }
     }
-    let settled = quiet_since.duration_since(refused_at);
+    let settled = settled - before.frames_sent;
     let stats = sent(&jonas);
     let sample = jonas.handle.video_diagnostics();
     let ceiling = *sample.ceiling(ShareKind::Screen).expect("the ceiling");
-    let keyframes = stats.keyframes_sent - keyframes_before;
+    let keyframes = stats.keyframes_sent - before.keyframes_sent;
     println!(
         "refused ({path:?}): {refused} frames at the server, {} stops seen, {} told in {} \
-         events, the first after {told_after:?}; settled after {settled:?}; {keyframes} \
+         events, the first after {told_after:?}; settled after {settled} frames; {keyframes} \
          keyframes; {ceiling:?}; pictures again after {frozen:?}",
         sample.counters.frames_refused,
         sample.counters.frames_refused_told,
@@ -1482,17 +1487,10 @@ async fn a_refused_share_lowers_its_rate(path: Path, [server, owner, member]: [u
     // Every refused frame was told, and none for another track.
     assert_eq!(sample.counters.frames_refused_told, refused);
     assert_eq!(sample.counters.refusal_events_unknown, 0);
-    assert!(
-        settled < Duration::from_secs(15),
-        "settled after {settled:?}"
-    );
+    // Fifteen seconds of frames, the time the server measures in.
+    assert!(settled < 15 * 30, "settled after {settled} frames");
     // The bitrate came down, to seven tenths per episode, and the frame
     // rate stayed: the share sent no more frames than it may.
-    assert!(
-        (1..=4).contains(&ceiling.refusals),
-        "{} episodes",
-        ceiling.refusals
-    );
     let mut expected = clamp.bitrate_bps;
     for _ in 0..ceiling.refusals {
         expected = (expected * 7 / 10).max(200_000);

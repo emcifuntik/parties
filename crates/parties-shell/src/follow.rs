@@ -5,6 +5,7 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use parties_core::StateReader;
+use parties_ui::live::effect::ChatKey;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
@@ -12,12 +13,16 @@ use crate::facts::{self, Facts, Happening};
 
 /// Follows the engine: the facts of every session, and what changed.
 ///
+/// `looked_at` says which chat the user looks at, if any, whenever the
+/// engine is read: a mention there is no news.
+///
 /// `happened` is told after every change of the engine's state, also when
 /// nothing a shell cares about came of it: the list is empty then. It ends
-/// the task with [`ControlFlow::Break`]. It runs on a worker of the runtime
+/// the task with [`ControlFlow::Break`]. Both run on a worker of the runtime
 /// and must not block.
 pub async fn follow(
     mut state: StateReader,
+    looked_at: impl Fn() -> Option<ChatKey>,
     mut happened: impl FnMut(&[Happening]) -> ControlFlow<()>,
 ) {
     let changed = Arc::new(Notify::new());
@@ -37,12 +42,17 @@ pub async fn follow(
             }
             alive
         });
+        let looked_at = looked_at();
         let mut facts = Facts::new();
         for session in &engine.sessions {
             let Some(mut reader) = state.session(session.id) else {
                 continue;
             };
-            facts.insert(session.id.get(), facts::of_session(&reader.snapshot()));
+            let looked_at = looked_at
+                .filter(|chat| chat.session.0 == session.id.get())
+                .map(|chat| chat.channel);
+            let known = facts::of_session(&reader.snapshot(), looked_at);
+            facts.insert(session.id.get(), known);
             watchers.entry(session.id.get()).or_insert_with(|| {
                 let changed = Arc::clone(&changed);
                 tokio::spawn(async move {

@@ -160,7 +160,7 @@ async fn a_shell_is_told_what_happens_until_it_is_gone() {
 
     let gone = Arc::new(AtomicBool::new(false));
     let (tell, mut told) = mpsc::unbounded_channel();
-    let task = tokio::spawn(follow(state, {
+    let task = tokio::spawn(follow(state, || None, {
         let gone = Arc::clone(&gone);
         move |happenings: &[Happening]| {
             if gone.load(Ordering::Acquire) {

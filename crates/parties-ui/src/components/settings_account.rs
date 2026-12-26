@@ -19,10 +19,11 @@ use super::{
     icon::{Icon, icon},
     icon_button,
     settings::{CARD_PADDING, card},
-    settings_voice::{UNAVAILABLE, field_label, icon_text_button},
+    settings_voice::{field_label, icon_text_button},
     split,
     surface::{FILL, glass, surfaced},
     swapped,
+    unavailable::UNAVAILABLE,
 };
 use crate::{
     commands::Command,

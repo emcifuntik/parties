@@ -12,10 +12,9 @@ use parties_ui::{
         self, CHANNEL_CLIPS, CHANNEL_OFF_TOPIC, NIGHT_SHIFT, PARTY_OLD_GUILD, Pictures, USER_TUXICK,
     },
     model::{
-        AppSwitch, CenterView, CodecChoice, Confirm, HotkeyAction, InputMode, JoinHolds,
-        JoinServer, KeyChord, KeyName, ListField, PartyLink, Presence, Prompt, SettingsPage,
-        ShellState, StreamSource, TrustDialog, TrustKind, UpdateChannel, UpdateState, View,
-        VoiceBlockMenu, VoiceSettings,
+        CenterView, CodecChoice, Confirm, HotkeyAction, InputMode, JoinHolds, JoinServer, KeyChord,
+        KeyName, ListField, PartyLink, Presence, Prompt, SettingsPage, ShellState, StreamSource,
+        TrustDialog, TrustKind, UpdateChannel, UpdateState, View, VoiceBlockMenu, VoiceSettings,
     },
     theme::{LightId, Tokens},
 };
@@ -632,7 +631,7 @@ fn the_updates_card_follows_the_updater() {
     };
     let mut shell = page(UpdateState::UpToDate);
     let (x, y, width, _) = shell.bounds("settings-updates");
-    assert_eq!((x, y, width), (288.0, 583.0, 564.0));
+    assert_eq!((x, y, width), (864.0, 528.0, 564.0));
     assert!(shell.has_class("app-channel-stable", "current"));
     shell.click("app-channel-beta");
     assert_eq!(
@@ -1103,98 +1102,6 @@ fn without_a_microphone_the_voice_page_says_so_and_dims_what_needs_one() {
         shell.model.snapshot().open_list.map(|list| list.field),
         Some(ListField::InputDevice)
     );
-}
-
-// --- Settings: App and notifications ---
-
-#[test]
-fn the_app_page_stands_in_two_columns_of_cards() {
-    let mut shell = Harness::settings(SettingsPage::AppAndNotifications);
-    assert_eq!(shell.text("settings-title"), "App and notifications");
-
-    // Two columns of 564 px with 12 px between them; a card is as tall as
-    // its settings.
-    assert_eq!(
-        shell.bounds("settings-notifications"),
-        (288.0, 160.0, 564.0, 411.0)
-    );
-    assert_eq!(
-        shell.bounds("settings-start-up"),
-        (864.0, 160.0, 564.0, 267.0)
-    );
-    let (x, y, _, _) = shell.bounds("settings-diagnostics");
-    assert_eq!((x, y), (864.0, 439.0));
-    // No language to choose: the interface has one.
-    assert!(!shell.exists("settings-language"));
-
-    // A list is 200 x 44 at the end of its setting.
-    assert_eq!(shell.bounds("app-sound"), (624.0, 431.0, 200.0, 44.0));
-    assert_eq!(shell.text("app-build"), "Parties 0.8.0 \u{b7} protocol 2.0");
-    // A client without an updater says nothing about updates.
-    for gone in ["settings-updates", "app-check-now", "app-channel-beta"] {
-        assert!(!shell.exists(gone), "{gone}");
-    }
-}
-
-#[test]
-fn the_sounds_have_a_volume_and_do_not_disturb_is_said_on_the_page() {
-    let mut shell = Harness::settings(SettingsPage::AppAndNotifications);
-    // The volume of the sounds: a slider at the end of its setting, under
-    // the list of sounds, with the value beside it.
-    let (x, y, width, _) = shell.bounds("app-sound-volume-row");
-    let (list_x, list_y, list_width, list_height) = shell.bounds("app-sound");
-    assert_eq!((x, width), (316.0, 508.0));
-    assert_eq!(y, list_y + list_height + 32.0);
-    let (slider_x, _, slider_width, _) = shell.bounds("app-sound-volume");
-    assert!(slider_x >= list_x && slider_x + slider_width <= list_x + list_width);
-    assert_eq!(shell.text("app-sound-volume-value"), "100%");
-    shell.model.sound_volume_signal().set(40);
-    shell.pass();
-    assert_eq!(shell.model.app().sound_volume, 40);
-    // The list of sounds has "Off".
-    shell.click("app-sound");
-    shell.pass();
-    assert_eq!(
-        shell
-            .model
-            .snapshot()
-            .open_list
-            .map(|list| list.options.len()),
-        Some(2)
-    );
-    assert!(
-        shell
-            .tree
-            .get_element_by_id("settings-notifications-hint")
-            .is_none()
-    );
-
-    // "Do not disturb", chosen in the presence menu, is said under the
-    // title of the card.
-    let mut state = fixtures::glass_shell(&Pictures::none());
-    state.settings_page = SettingsPage::AppAndNotifications;
-    state.switcher.view = View::Settings;
-    state.app.do_not_disturb = true;
-    let mut shell = Harness::with(state);
-    assert_eq!(
-        shell.text("settings-notifications-hint"),
-        "Do not disturb is on: no sounds or notices of others."
-    );
-}
-
-#[test]
-fn every_app_switch_follows_a_click_on_its_row() {
-    let mut shell = Harness::settings(SettingsPage::AppAndNotifications);
-    for switch in AppSwitch::ALL {
-        let id = format!("app-{}", switch.slug());
-        let was = shell.model.snapshot().app.is_on(switch);
-        assert_eq!(shell.has_class(&id, "on"), was, "{id} before the click");
-
-        shell.click(&id);
-
-        assert_eq!(shell.model.snapshot().app.is_on(switch), !was, "{id}");
-        assert_eq!(shell.has_class(&id, "on"), !was, "{id} after the click");
-    }
 }
 
 // --- Settings: Video and sharing ---

@@ -59,7 +59,6 @@ use std::time::{Duration, Instant};
 
 use parties_core::{AudioControl, Engine, EngineConfig, EngineError, PlatformServices};
 use parties_l10n::Language;
-use parties_shell::facts::{self, NotifyFor};
 use parties_shell::follow;
 use parties_shell::links::OutsideLink;
 use parties_store::settings::{Chord, HotkeyAction, HotkeyBinding, HotkeySettings, InputMode};
@@ -86,6 +85,7 @@ use crate::updates::{UpdateSetup, Updater};
 
 mod outside;
 mod place;
+mod told;
 mod ui_queue;
 mod updating;
 
@@ -725,33 +725,6 @@ impl Inner {
             tracing::warn!(%error, "the handler of parties:// links could not be registered");
         }
     }
-
-    // ----- Cues and notifications -----
-
-    /// What happened in the engine: its sounds and its notifications.
-    fn happened(&self, happenings: &[facts::Happening]) {
-        if happenings.is_empty() {
-            return;
-        }
-        // The settings as the window holds them now: a switch, the volume
-        // slider or "Do not disturb" counts from the next sound on.
-        let Some(app) = self.model().map(|model| model.app()) else {
-            return;
-        };
-        let volume = facts::cue_volume(app.sounds, app.sound_volume);
-        let wanted = NotifyFor::of(&app);
-        let in_front = self.window.is_in_front();
-        for happening in happenings {
-            if let (Some(volume), Some(cue)) = (volume, facts::cue(happening, wanted)) {
-                self.cues.play(cue, volume);
-            }
-            if let Some(notification) = facts::notification(happening, wanted, in_front)
-                && let Err(error) = self.notifier.notify(&notification)
-            {
-                tracing::warn!(%error, "a notification could not be shown");
-            }
-        }
-    }
 }
 
 /// Reads a file as a recovery phrase: text of at most
@@ -1045,7 +1018,11 @@ impl Shell {
             inner.start_updater(updates, &settings.updates, installer);
         }
 
-        let follower = follow(state, {
+        let looked_at = {
+            let inner = Arc::downgrade(&inner);
+            move || inner.upgrade()?.chat_looked_at()
+        };
+        let follower = follow(state, looked_at, {
             let inner = Arc::downgrade(&inner);
             move |happenings| match inner.upgrade() {
                 Some(inner) => {

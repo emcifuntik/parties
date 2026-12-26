@@ -149,6 +149,7 @@ pub mod surface;
 pub mod title_bar;
 mod to_newest;
 pub mod trust_dialog;
+mod unavailable;
 mod unsaved_bar;
 pub mod updates_card;
 pub mod voice_block;

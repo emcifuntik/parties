@@ -171,6 +171,8 @@ crates/parties-ui/src/components/phone/    the phone layout, for both phones
   window: by the rules of `notices.rs` in `parties-phone`, which Android has too. They are made on the phone (`ios/notice_center.rs`), so they
   come only while the process runs, and take no entitlement, no key in the `Info.plist` and no entry in the privacy manifest. What each
   becomes is `notices.rs`, tested on every system. **None of it has run on iOS.**
+  - Each of the three has a switch on the page "Notifications", and all are off in a new client, as on the desktop
+    ([08](08-client-design.md) section 7). The page has no switch of a sound, for the client plays no interface sounds.
   - One for each party and kind, which the next takes the place of, and a thread for each party. A mention lights the screen up and makes the
     sound of the system; what happens in the room does neither (interruption level "passive"). Unlike on Android the user cannot turn the two
     on and off apart in the settings of the system, only in ours.
@@ -186,7 +188,8 @@ crates/parties-ui/src/components/phone/    the phone layout, for both phones
     the user is in a room, has answered for the microphone, and the application is in front. The end of that question is known from the block iOS calls when
     it is gone (read, `AVAudioApplication.h`), which `parties-audio` hands on; whether it was answered long ago is looked up when a room is
     entered. So whoever never opens their microphone is not asked. iOS keeps the answer and asks nobody twice, and a refusal changes
-    nothing else. **Known gap:** after a refusal the page of the settings is still there, and does not say that nothing will come.
+    nothing else. The question comes whether or not one of the three switches is on, so in a new client it comes before there is anything to
+    show. **Known gap:** after a refusal the page of the settings is still there, and does not say that nothing will come.
 - **The bundle.** `bundle.sh simulator|device PROGRAM FOLDER` checks for what the program was built, writes the version of
   the workspace into the `Info.plist`, puts the texts of the permissions beside it for each language
   (`l10n/<language>/ios-permissions.ftl`, [16](16-translation.md)), compiles the icon and the colour of the launch screen,
