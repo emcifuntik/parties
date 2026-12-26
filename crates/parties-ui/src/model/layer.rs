@@ -352,15 +352,16 @@ impl ShellState {
             // Trusting a key is a decision, never a reflex.
             Dialog::Trust => None,
             Dialog::Key => match self.key_dialog.as_ref()? {
-                KeyDialog::PasskeyIntro
-                | KeyDialog::NameHardwareKey(_)
-                | KeyDialog::Pin(_)
-                | KeyDialog::Problem(_) => Some(Command::KeyDialogAccept),
+                KeyDialog::PasskeyIntro | KeyDialog::NameHardwareKey(_) | KeyDialog::Problem(_) => {
+                    Some(Command::KeyDialogAccept)
+                }
+                KeyDialog::Pin(pin) => pin.can_go_on().then_some(Command::KeyDialogAccept),
+                KeyDialog::SetPin(pin) => pin.can_go_on().then_some(Command::KeyDialogAccept),
                 // Done with what it showed.
                 KeyDialog::PasskeyLinked(_) | KeyDialog::RecoveryPhrase(_) => {
                     Some(Command::KeyDialogCancel)
                 }
-                KeyDialog::Waiting(_) => None,
+                KeyDialog::Waiting(_) | KeyDialog::Replug(_) => None,
             },
             Dialog::Crop => Some(Command::SaveCrop),
             Dialog::Share => self

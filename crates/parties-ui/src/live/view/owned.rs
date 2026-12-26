@@ -29,7 +29,7 @@ pub struct Owned {
     pub crop: Option<(i32, (f32, f32))>,
     pub renaming: Option<String>,
     pub prompt_name: Option<String>,
-    pub key_dialog_text: Option<Secret<String>>,
+    pub key_dialog_text: Option<String>,
     pub card_volume: Option<i32>,
     /// The volume of the stream on show.
     pub stream_volume: Option<i32>,
@@ -84,7 +84,7 @@ impl Owned {
                 .key_dialog
                 .as_ref()
                 .and_then(KeyDialog::text)
-                .map(|text| text.to_owned().into()),
+                .map(str::to_owned),
             card_volume: state.profile_card.as_ref().map(|card| card.volume),
             stream_volume: state.stream_view.as_ref().map(|view| view.volume),
             sensitivity_db: state.voice.sensitivity_db,
@@ -204,7 +204,7 @@ impl ViewState {
         if now.key_dialog_text != seen.key_dialog_text
             && let (Some(dialog), Some(text)) = (&mut self.key_dialog, &now.key_dialog_text)
         {
-            dialog.set_text(text.clone().into_inner());
+            dialog.set_text(text.clone());
         }
         if now.admin_name != seen.admin_name {
             self.admin.profile.name = Some(now.admin_name.clone());

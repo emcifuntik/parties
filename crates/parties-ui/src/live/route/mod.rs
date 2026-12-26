@@ -21,6 +21,7 @@ mod devices;
 mod first_run;
 mod history;
 mod join;
+mod keys;
 mod lookup;
 mod mentions;
 mod middle;
@@ -54,6 +55,7 @@ pub use self::devices::{
     video_page_in_view,
 };
 pub use self::history::note_place;
+use self::keys::ask_key;
 pub use self::lookup::{join_upkeep, parties_watched, wanted_lookup, watch_effect};
 pub use self::mentions::{kept_mentions, written};
 use self::names::{ask_own_name, set_nickname};
@@ -80,8 +82,8 @@ use crate::commands::Command;
 use crate::model::{
     AdminChannel, CenterView, ChannelId, CodecChoice, Confirm, ConfirmAction, CreateChannel,
     CreateIdentity, Direction, HotkeyClash, InputMode, KeyDialog, KeyHome, KeyKind, KeyStorage,
-    KeyTask, KeyWait, NewJoinCode, Onboarding, PartyId, PartySettingsPage, PictureCrop, Presence,
-    Prompt, RenameChannel, RestoreMethod, RoleId, RoomId, SettingsPage, View, VoiceBlockMenu,
+    KeyTask, NewJoinCode, Onboarding, PartyId, PartySettingsPage, PictureCrop, Presence, Prompt,
+    RenameChannel, RoleId, RoomId, SettingsPage, View, VoiceBlockMenu,
 };
 use crate::msg;
 
@@ -519,7 +521,7 @@ fn accept_prompt(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
         Prompt::Confirm(Confirm {
             action: ConfirmAction::RemoveKey(key),
             ..
-        }) => return vec![Effect::RemoveKey { key }],
+        }) => return keys::remove_key(view, key),
         other => other,
     };
     let Some((party, session)) = front(view, sources) else {
@@ -861,156 +863,6 @@ fn everywhere(sources: &Sources, failed: &str, request: impl Fn() -> PartyReques
         .collect()
 }
 
-/// Asks the system for a passkey or a hardware key: opens the dialog that
-/// waits for the system's own, and starts the request. Every request to a
-/// key starts here, and "Try again" starts the same one again.
-///
-/// One request at a time: the system shows one dialog, and a second
-/// request would wait behind it unseen.
-fn ask_key(view: &mut ViewState, kind: KeyKind, task: KeyTask) -> Vec<Effect> {
-    if matches!(view.key_dialog, Some(KeyDialog::Waiting(_))) {
-        return Vec::new();
-    }
-    let effect = match task {
-        KeyTask::Create => {
-            let Some(Onboarding::Create(create)) = &view.onboarding else {
-                return Vec::new();
-            };
-            let name = create.name.trim().to_owned();
-            if name.is_empty() {
-                return Vec::new();
-            }
-            Effect::CreateKeyIdentity { name, kind }
-        }
-        KeyTask::Restore | KeyTask::Unlock => {
-            // Both belong to the step that brings a key back.
-            let Some(Onboarding::Restore(restore)) = &view.onboarding else {
-                return Vec::new();
-            };
-            if restore.missing.is_some() {
-                Effect::UnlockKey { kind }
-            } else {
-                Effect::RestoreKeyIdentity { kind }
-            }
-        }
-        KeyTask::Add => {
-            // A key is added to an identity that is there and in use.
-            if view.onboarding.is_some() {
-                return Vec::new();
-            }
-            Effect::AddKey { kind }
-        }
-        KeyTask::Reveal => {
-            if view.onboarding.is_some() {
-                return Vec::new();
-            }
-            Effect::ReadRecoveryPhrase
-        }
-    };
-    view.key_cancelled = false;
-    view.key_named = None;
-    view.key_dialog = Some(KeyDialog::Waiting(KeyWait::of(kind, task)));
-    vec![effect]
-}
-
-/// "Try again", "Create passkey", "Add key", "Done": the button of the
-/// dialog about a key that goes on.
-fn accept_key_dialog(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
-    match view.key_dialog.take() {
-        Some(KeyDialog::PasskeyIntro) if sources.client.identity.is_some() => {
-            ask_key(view, KeyKind::Passkey, KeyTask::Add)
-        }
-        // "Try again" asks for the same thing again.
-        Some(KeyDialog::Problem(problem)) => ask_key(view, problem.kind, problem.task),
-        // The key is stored already; this gives it its name.
-        Some(KeyDialog::NameHardwareKey(name)) => {
-            let typed = name.name.trim().to_owned();
-            match view.key_named {
-                Some(_) if typed.is_empty() => {
-                    view.key_dialog = Some(KeyDialog::NameHardwareKey(name));
-                    Vec::new()
-                }
-                Some(key) => {
-                    view.key_named = None;
-                    vec![Effect::NameKey { key, name: typed }]
-                }
-                None => Vec::new(),
-            }
-        }
-        // The system's dialog is open: there is nothing to accept here.
-        Some(waiting @ KeyDialog::Waiting(_)) => {
-            view.key_dialog = Some(waiting);
-            Vec::new()
-        }
-        // The system asks for the PIN of a key itself: this dialog is
-        // never opened by the core, and going on closes it.
-        Some(KeyDialog::Pin(_))
-        // "Done": the words are gone with the dialog.
-        | Some(KeyDialog::RecoveryPhrase(_))
-        | Some(KeyDialog::PasskeyLinked(_))
-        | Some(KeyDialog::PasskeyIntro)
-        | None => Vec::new(),
-    }
-}
-
-/// The button beside "Try again": the way around what went wrong.
-fn key_dialog_alternative(view: &mut ViewState) -> Vec<Effect> {
-    match view.key_dialog.take() {
-        Some(KeyDialog::Problem(problem)) => match (&mut view.onboarding, problem.task) {
-            // "Keep it on this device".
-            (Some(Onboarding::Create(create)), KeyTask::Create) => {
-                create.home = KeyHome::Device;
-            }
-            // "Use recovery phrase instead", where the step takes one.
-            (Some(Onboarding::Restore(restore)), KeyTask::Restore | KeyTask::Unlock)
-                if restore.methods().contains(&RestoreMethod::Phrase) =>
-            {
-                restore.method = RestoreMethod::Phrase;
-                restore.error = None;
-            }
-            // "Close".
-            _ => {}
-        },
-        // Leaving the wait any other way than by its end is a cancel.
-        Some(KeyDialog::Waiting(_)) => return cancel_key(view),
-        _ => {}
-    }
-    Vec::new()
-}
-
-/// Closes the dialog about a key. While the system's dialog is open that
-/// ends the request, and its end is then nothing to tell the user about.
-fn cancel_key(view: &mut ViewState) -> Vec<Effect> {
-    let waiting = matches!(view.key_dialog, Some(KeyDialog::Waiting(_)));
-    view.key_dialog = None;
-    // A hardware key that was not named keeps the name it was stored with.
-    view.key_named = None;
-    if waiting {
-        view.key_cancelled = true;
-        vec![Effect::CancelKey]
-    } else {
-        Vec::new()
-    }
-}
-
-/// "Remove" of a row of "Your keys": asks first.
-fn ask_remove_key(view: &mut ViewState, sources: &Sources, key: u32) {
-    let Some(stored) = sources
-        .client
-        .identity
-        .iter()
-        .flat_map(|identity| &identity.keys)
-        .find(|stored| stored.id == key)
-    else {
-        return;
-    };
-    view.prompt = Some(Prompt::Confirm(Confirm::remove_key(
-        key,
-        &stored.label,
-        stored.kind,
-    )));
-}
-
 /// Applies `command` to the view state and returns what it asks of the
 /// engine and of the client database.
 pub fn route(
@@ -1139,7 +991,7 @@ pub fn route(
             }
             Vec::new()
         }
-        Command::CreateIdentity => first_run::create(view),
+        Command::CreateIdentity => first_run::create(view, now_ms),
         Command::ShowRestore => {
             view.onboarding = view.onboarding.take().map(Onboarding::restores);
             Vec::new()
@@ -1160,7 +1012,7 @@ pub fn route(
             }
             Vec::new()
         }
-        Command::RestoreIdentity => first_run::restore(view),
+        Command::RestoreIdentity => first_run::restore(view, now_ms),
         Command::UseAnotherIdentity => {
             if sources.client.identity.is_some() {
                 view.prompt = Some(Prompt::Confirm(Confirm::use_another_identity()));
@@ -1333,7 +1185,9 @@ pub fn route(
         // verifies its user first: the window waits for the system then.
         Command::ShowRecoveryPhrase => {
             match sources.client.identity.as_ref().map(|identity| identity.storage) {
-                Some(KeyStorage::Passkey) => ask_key(view, KeyKind::Passkey, KeyTask::Reveal),
+                Some(KeyStorage::Passkey) => {
+                    ask_key(view, KeyKind::Passkey, KeyTask::Reveal, now_ms)
+                }
                 _ => vec![Effect::ReadRecoveryPhrase],
             }
         }
@@ -1418,31 +1272,20 @@ pub fn route(
                 crate::model::emoji::picked(core::mem::take(&mut settings.app.recent_emoji), &emoji);
         }),
         Command::AddPasskey => {
-            // What a passkey is, before the system is asked for one.
-            if sources.client.identity.is_some()
-                && !matches!(view.key_dialog, Some(KeyDialog::Waiting(_)))
-            {
-                view.key_dialog = Some(KeyDialog::PasskeyIntro);
-            }
+            keys::introduce_passkey(view, sources);
             Vec::new()
         }
-        Command::AddHardwareKey => {
-            if sources.client.identity.is_some() {
-                ask_key(view, KeyKind::HardwareKey, KeyTask::Add)
-            } else {
-                Vec::new()
-            }
-        }
-        Command::KeyDialogAccept => accept_key_dialog(view, sources),
-        Command::KeyDialogAlternative => key_dialog_alternative(view),
-        Command::KeyDialogCancel => cancel_key(view),
+        Command::AddHardwareKey => keys::add_hardware_key(view, sources, now_ms),
+        Command::KeyDialogAccept => keys::accept_key_dialog(view, sources, now_ms),
+        Command::KeyDialogAlternative => keys::key_dialog_alternative(view, now_ms),
+        Command::KeyDialogCancel => keys::cancel_key(view, now_ms),
         Command::RemoveKey(key) => {
-            ask_remove_key(view, sources, key);
+            keys::ask_remove_key(view, sources, key);
             Vec::new()
         }
         Command::SetPinShown(shown) => {
-            if let Some(KeyDialog::Pin(pin)) = &mut view.key_dialog {
-                pin.shown = shown;
+            if let Some(dialog) = &mut view.key_dialog {
+                dialog.show_pin(shown);
             }
             Vec::new()
         }
@@ -1625,6 +1468,10 @@ mod join_tests;
 mod joined_tests;
 #[cfg(test)]
 mod kept_tests;
+#[cfg(test)]
+mod key_list_tests;
+#[cfg(test)]
+mod key_step_tests;
 #[cfg(test)]
 mod key_tests;
 #[cfg(test)]

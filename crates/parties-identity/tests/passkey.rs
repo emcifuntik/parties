@@ -17,7 +17,7 @@ fn label_and_lengths_are_pinned() {
     assert_eq!(RECOVERY_ENTROPY_LEN, 16);
     // What an authenticator keeps a credential under and what it is asked
     // with: a change of either loses every identity kept this way.
-    assert_eq!(RELYING_PARTY_ID, "parties.internal");
+    assert_eq!(RELYING_PARTY_ID, "parties.app");
     assert_eq!(RELYING_PARTY_NAME, "Parties");
     assert_eq!(PRF_INPUT, b"parties/passkey/prf-input/v1");
     assert_eq!(WEBAUTHN_PRF_LABEL, b"WebAuthn PRF");

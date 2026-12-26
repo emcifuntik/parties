@@ -18,8 +18,8 @@ use super::*;
 use crate::commands::AdminCommand;
 use crate::model::{
     AppSwitch, AuditFilter, CodeFilter, HotkeyAction, KeyChord, KeyName, ListField, MemberFilter,
-    NicknameOf, OverrideState, PickPurpose, Picture, RoleColor, RoleId, SettingsPage, ShareKind,
-    StreamSource, ToastKind, TrustKind, UserId,
+    NicknameOf, OverrideState, PickPurpose, Picture, RestoreMethod, RoleColor, RoleId,
+    SettingsPage, ShareKind, StreamSource, ToastKind, TrustKind, UserId,
 };
 use crate::theme::LightId;
 

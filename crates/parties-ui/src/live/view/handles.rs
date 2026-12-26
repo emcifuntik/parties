@@ -34,3 +34,21 @@ impl Handles {
             .map(|(id, _)| *id)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_handle_stays_with_its_identifier() {
+        let mut handles = Handles::default();
+        let big = u64::from(u32::MAX) + 77;
+        let first = handles.of(big);
+        let second = handles.of(5);
+        assert_ne!(first, second);
+        assert_eq!(handles.of(big), first);
+        assert_eq!(handles.id(first), Some(big));
+        assert_eq!(handles.id(second), Some(5));
+        assert_eq!(handles.id(99), None);
+    }
+}

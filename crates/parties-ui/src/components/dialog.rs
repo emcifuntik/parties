@@ -73,6 +73,9 @@ struct Shown {
     /// for the dialogs that follow without the layer closing: the toolkit
     /// gives the focus back only from a layer that took it.
     took_focus: bool,
+    /// How often the caret was sent to a field for a PIN
+    /// ([`ShellModel::pin_caret`]).
+    carets: u64,
 }
 
 impl Component for DialogLayer {
@@ -115,6 +118,7 @@ impl Component for DialogLayer {
         } else {
             prompt.as_ref().map(prompts::name)
         };
+        let (carets, pin_field) = model.pin_caret();
         let mut last = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
         let before = *last;
         *last = now.map(|name| Shown {
@@ -123,11 +127,21 @@ impl Component for DialogLayer {
                 || model.pressed_by_key() || has_field(name),
                 |before| before.took_focus,
             ),
+            carets,
         });
         let took_focus = last.is_some_and(|shown| shown.took_focus);
         drop(last);
-        if let Some(name) = now.filter(|name| before.is_none_or(|before| before.name != *name)) {
-            if !(model.pressed_by_key() || has_field(name)) {
+        let to_field = key.is_some() && before.is_some_and(|before| before.carets != carets);
+        if to_field && now.is_some_and(has_field) {
+            // A PIN is asked for in the layer that is open already, or anew,
+            // or Enter went on from the first field to the second.
+            ctx.focus(&model.pin_place(pin_field).node());
+        } else if let Some(name) =
+            now.filter(|name| before.is_none_or(|before| before.name != *name))
+        {
+            let by_itself =
+                before.is_some_and(|before| key_dialog::goes_on_by_itself(before.name, name));
+            if by_itself || !(model.pressed_by_key() || has_field(name)) {
                 ctx.blur();
             } else if before.is_some() {
                 // The toolkit moves the focus into the layer as it opens;
@@ -263,7 +277,7 @@ enum Height {
 
 /// Whether the dialog of this name opens with the caret in a text field.
 fn has_field(name: &str) -> bool {
-    matches!(name, "join" | "key-name" | "key-pin") || prompts::has_field(name)
+    matches!(name, "join" | "key-name" | "key-pin" | "key-set-pin") || prompts::has_field(name)
 }
 
 /// The room a window of `window` logical pixels has for a dialog: the

@@ -13,6 +13,7 @@ pub mod at_rest;
 pub mod audit;
 pub mod chat;
 pub mod entrance;
+pub mod key;
 pub mod links;
 pub mod looks;
 pub mod own;

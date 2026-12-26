@@ -14,12 +14,12 @@ use lurq::{
 
 use super::{
     avatar::{AvatarLook, avatar},
-    control::{Named, Said, control, filled},
+    control::{Named, Said, Waits, control, filled},
     enter_does,
     icon::{Icon, icon},
     icon_button,
     settings::{CARD_PADDING, card},
-    settings_voice::{field_label, icon_text_button},
+    settings_voice::{UNAVAILABLE, field_label, icon_text_button},
     split,
     surface::{FILL, glass, surfaced},
     swapped,
@@ -398,11 +398,18 @@ fn identity_card(tokens: &Tokens, model: &ShellModel, identity: &IdentityCard) -
     )
 }
 
-/// One key: what it is, when it was added, and the button that removes it.
-fn key_row(tokens: &Tokens, model: &ShellModel, key: &KeyEntry) -> Row {
+/// One key: what it is, when it was added, and the button that removes it,
+/// which waits while it does.
+fn key_row(tokens: &Tokens, model: &ShellModel, key: &KeyEntry, removing: bool) -> Row {
     let glyph = match key.kind {
         KeyKind::Passkey => Icon::Fingerprint,
         KeyKind::HardwareKey => Icon::Key,
+    };
+    let remove = button(tokens, msg::common_remove()).id(format!("key-{}-remove", key.id));
+    let remove = if removing {
+        remove.opacity(UNAVAILABLE).waits()
+    } else {
+        remove.on_click(model.command(Command::RemoveKey(key.id)))
     };
     Row::new()
         .id(format!("key-{}", key.id))
@@ -432,19 +439,16 @@ fn key_row(tokens: &Tokens, model: &ShellModel, key: &KeyEntry) -> Row {
                 .child(text(TextRole::Label, tokens.text, &key.name))
                 .child(paragraph(TextRole::Caption, tokens.text_muted, &key.detail).width(FILL)),
         )
-        .child(
-            button(tokens, msg::common_remove())
-                .id(format!("key-{}-remove", key.id))
-                .on_click(model.command(Command::RemoveKey(key.id))),
-        )
+        .child(remove)
 }
 
 /// "Your keys": the keys, the ways to add one, and the hardware key rule.
 fn keys_card(tokens: &Tokens, model: &ShellModel, keys: &Keys) -> Stack {
-    let add: Element = Row::new()
-        .spacing(8.0)
-        .child(
-            // As tall as the line of the card's title, which clips them.
+    let offer = keys.offer;
+    let mut add = Row::new().spacing(8.0);
+    if offer.passkeys {
+        // As tall as the line of the card's title, which clips them.
+        add = add.child(
             filled(tokens)
                 .id("keys-add-passkey")
                 .height(HEAD_BUTTON)
@@ -459,19 +463,22 @@ fn keys_card(tokens: &Tokens, model: &ShellModel, keys: &Keys) -> Stack {
                     tokens.on_accent,
                     msg::keys_add_passkey(),
                 )),
-        )
-        .child(
+        );
+    }
+    if offer.hardware_keys {
+        add = add.child(
             icon_text_button(tokens, Icon::Plus, msg::keys_add_hardware())
                 .id("keys-add-hardware-key")
                 .height(HEAD_BUTTON)
                 .on_click(model.command(Command::AddHardwareKey)),
-        )
-        .into();
+        );
+    }
+    let add: Element = add.into();
 
     let rows: Vec<Row> = keys
         .keys
         .iter()
-        .map(|key| key_row(tokens, model, key))
+        .map(|key| key_row(tokens, model, key, keys.removing.contains(&key.id)))
         .collect();
     let list_height = boxed_list_height(rows.len(), KEY_ROW);
     let rule = Column::new().child(

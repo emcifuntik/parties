@@ -1,13 +1,12 @@
-//! The user's identity: its keys, where each is kept, and where each is
-//! linked (`docs/architecture/13-profiles-access-and-hardware-keys.md`
-//! sections 6 and 7).
+//! The user's identity: its keys, and where each is kept
+//! (`docs/architecture/13-profiles-access-and-hardware-keys.md` sections 6
+//! and 7). Which party holds which key is in [`key_links`](crate::key_links).
 //!
 //! An identity is a set of keys. One is the **primary** key: the one the
 //! client signs in with. The others are **linked** keys: a passkey added to
 //! an identity that started on the device, a spare hardware key. There is
 //! no global account, so a server learns a linked key through `LinkKey`,
-//! one server at a time; the store keeps for every key the parties whose
-//! server is known to hold it, and the client offers to link the rest.
+//! one server at a time.
 //!
 //! # What is where
 //!
@@ -49,7 +48,6 @@ use crate::db::Store;
 use crate::error::StoreError;
 use crate::keystore::Keystore;
 use crate::limits::{MAX_CREDENTIAL_ID_LEN, MAX_KEY_LABEL_CHARS, MAX_KEYS, MAX_PUBLIC_KEY_LEN};
-use crate::parties::{PartyId, party_exists};
 use crate::secret::{IdentitySecret, entry_name};
 use crate::text::check_name;
 use crate::time::Timestamp;
@@ -252,15 +250,6 @@ pub enum NewKey<'a> {
     },
 }
 
-/// A party whose server holds a key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct KeyLink {
-    /// The party.
-    pub party: PartyId,
-    /// When the client first learned that the server holds the key.
-    pub linked_at: Timestamp,
-}
-
 const COLUMNS: &str = "id, is_primary, algorithm, public_key, home, derivation, credential_id, \
                        label, added_at, last_used_at";
 
@@ -450,7 +439,7 @@ fn find_key(conn: &Connection, id: KeyId) -> Result<Option<IdentityKey>, StoreEr
     .transpose()
 }
 
-fn read_key(conn: &Connection, id: KeyId) -> Result<IdentityKey, StoreError> {
+pub(crate) fn read_key(conn: &Connection, id: KeyId) -> Result<IdentityKey, StoreError> {
     find_key(conn, id)?.ok_or(StoreError::UnknownKey)
 }
 
@@ -815,82 +804,5 @@ impl Store {
         }
         transaction.commit()?;
         Ok(())
-    }
-
-    /// Records that the server of a party holds a key: the key joined
-    /// there, or `LinkKey` succeeded. Recording it again keeps the first
-    /// time.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::UnknownKey`], [`StoreError::UnknownParty`].
-    pub fn set_key_linked(
-        &mut self,
-        key: KeyId,
-        party: PartyId,
-        now: Timestamp,
-    ) -> Result<(), StoreError> {
-        let transaction = self.conn.transaction()?;
-        read_key(&transaction, key)?;
-        if !party_exists(&transaction, party)? {
-            return Err(StoreError::UnknownParty);
-        }
-        transaction.execute(
-            "INSERT OR IGNORE INTO key_links (key_id, party_id, linked_at) VALUES (?1, ?2, ?3)",
-            params![key.0, party.0, now.unix_millis()],
-        )?;
-        transaction.commit()?;
-        Ok(())
-    }
-
-    /// Records that the server of a party no longer holds a key. Returns
-    /// whether it was recorded as holding it.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Database`].
-    pub fn set_key_unlinked(&mut self, key: KeyId, party: PartyId) -> Result<bool, StoreError> {
-        let removed = self.conn.execute(
-            "DELETE FROM key_links WHERE key_id = ?1 AND party_id = ?2",
-            params![key.0, party.0],
-        )?;
-        Ok(removed > 0)
-    }
-
-    /// The parties whose server holds a key, in the order of the list.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Database`].
-    pub fn key_links(&self, key: KeyId) -> Result<Vec<KeyLink>, StoreError> {
-        let mut statement = self.conn.prepare(
-            "SELECT key_links.party_id, key_links.linked_at \
-             FROM key_links JOIN parties ON parties.id = key_links.party_id \
-             WHERE key_links.key_id = ?1 \
-             ORDER BY parties.position, parties.id",
-        )?;
-        let rows = statement.query_map([key.0], |row| {
-            Ok(KeyLink {
-                party: PartyId(row.get(0)?),
-                linked_at: Timestamp::from_unix_millis(row.get(1)?),
-            })
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
-    }
-
-    /// The parties whose server is not known to hold a key, in the order of
-    /// the list: where the client still offers to link it.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Database`].
-    pub fn parties_without_key(&self, key: KeyId) -> Result<Vec<PartyId>, StoreError> {
-        let mut statement = self.conn.prepare(
-            "SELECT id FROM parties \
-             WHERE id NOT IN (SELECT party_id FROM key_links WHERE key_id = ?1) \
-             ORDER BY position, id",
-        )?;
-        let rows = statement.query_map([key.0], |row| row.get(0).map(PartyId))?;
-        Ok(rows.collect::<Result<_, _>>()?)
     }
 }

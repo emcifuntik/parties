@@ -21,8 +21,8 @@ use crate::{
 };
 
 const CARET: f32 = 12.0;
-/// From the right edge of the button to its caret.
-const CARET_INSET: f32 = 12.0;
+/// From an edge of the button to what it holds, the caret too.
+const PADDING: f32 = 12.0;
 
 /// The button of `card`, `size` wide and high; `None` where there is nobody
 /// to move.
@@ -46,7 +46,7 @@ pub(super) fn move_button(
             .id("profile-card-move")
             .width(FILL)
             .height(height)
-            .padding_horizontal(12.0)
+            .padding_horizontal(PADDING)
             .spacing(8.0)
             .align_items(Alignment::Center)
             .justify(Justify::Center)
@@ -67,12 +67,15 @@ pub(super) fn move_button(
     }
     let hover = tokens.control_hover.fill;
     let button = button.child(label(msg::member_move())).child(
-        icon(Icon::CaretDown, CARET, tokens.text_muted).absolute(
-            width - CARET_INSET - CARET,
-            (height - CARET) / 2.0,
-            CARET,
-            CARET,
-        ),
+        icon(Icon::CaretDown, CARET, tokens.text_muted)
+            .id("profile-card-move-caret")
+            // Counted from inside the padding of the button.
+            .absolute(
+                width - 2.0 * PADDING - CARET,
+                (height - CARET) / 2.0,
+                CARET,
+                CARET,
+            ),
     );
     let open = model.open_list();
     let button = if open.is_some_and(|list| list.field == ListField::MoveTo) {

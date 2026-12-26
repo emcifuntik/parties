@@ -14,7 +14,7 @@ use parties_perm::Permissions;
 use parties_proto::v2::{self, ChannelKind};
 use parties_store::{PartyAddress, Settings};
 
-use super::effect::{Connected, Effect, Outcome};
+use super::effect::{Connected, Effect, KeyAsk, KeyOutcome, Outcome};
 use super::route::settle;
 use super::source::{
     ChatData, ClientData, IdentityData, PartyData, PartyRecord, SessionKey, SessionSource, Sources,
@@ -401,4 +401,18 @@ pub fn trust_needed() -> Connected {
 pub fn join_ended(view: &mut ViewState, sources: &Sources, result: Connected) -> Vec<Effect> {
     let number = view.joining.last();
     settle(view, sources, Outcome::Join { number, result }, NOW)
+}
+
+/// What a press asks for when it asks a key: `ask`, with the id of the
+/// request that is under way in `view` since.
+pub fn asks(view: &ViewState, ask: KeyAsk) -> Vec<Effect> {
+    let request = view.keys.request().expect("a key is being asked");
+    vec![Effect::AskKey { request, ask }]
+}
+
+/// Something comes of the request that is under way.
+pub fn came(view: &mut ViewState, sources: &Sources, came: KeyOutcome) {
+    let request = view.keys.request().expect("a key is being asked");
+    let more = settle(view, sources, Outcome::Key { request, came }, NOW);
+    assert!(more.is_empty(), "{more:?}");
 }

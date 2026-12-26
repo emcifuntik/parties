@@ -1,5 +1,5 @@
-//! What must not leave the window as text: a recovery phrase, a PIN, a join
-//! code that still admits.
+//! What must not leave the window as text: a recovery phrase, a join code
+//! that still admits. A PIN is in no state at all ([`TypedPin`](super::TypedPin)).
 
 use core::fmt;
 use core::ops::{Deref, DerefMut};

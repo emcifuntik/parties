@@ -10,7 +10,7 @@ use crate::model::{
 use crate::msg;
 
 /// "Continue" of the first step.
-pub(super) fn create(view: &mut ViewState) -> Vec<Effect> {
+pub(super) fn create(view: &mut ViewState, now_ms: i64) -> Vec<Effect> {
     let Some(Onboarding::Create(create)) = &mut view.onboarding else {
         return Vec::new();
     };
@@ -24,14 +24,14 @@ pub(super) fn create(view: &mut ViewState) -> Vec<Effect> {
             create.making = true;
             vec![Effect::CreateIdentity { name }]
         }
-        KeyHome::Passkey => ask_key(view, KeyKind::Passkey, KeyTask::Create),
-        KeyHome::HardwareKey => ask_key(view, KeyKind::HardwareKey, KeyTask::Create),
+        KeyHome::Passkey => ask_key(view, KeyKind::Passkey, KeyTask::Create, now_ms),
+        KeyHome::HardwareKey => ask_key(view, KeyKind::HardwareKey, KeyTask::Create, now_ms),
     }
 }
 
 /// "Restore": what is typed is read as a key first, and stored once the user
 /// said that the key is theirs.
-pub(super) fn restore(view: &mut ViewState) -> Vec<Effect> {
+pub(super) fn restore(view: &mut ViewState, now_ms: i64) -> Vec<Effect> {
     let Some(Onboarding::Restore(restore)) = &mut view.onboarding else {
         return Vec::new();
     };
@@ -51,7 +51,7 @@ pub(super) fn restore(view: &mut ViewState) -> Vec<Effect> {
                 KeyTask::Restore
             };
             restore.error = None;
-            return ask_key(view, kind, task);
+            return ask_key(view, kind, task, now_ms);
         }
         // A key file is chosen in a dialog of the shell: no source yet.
         RestoreMethod::KeyFile => return Vec::new(),

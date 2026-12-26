@@ -24,7 +24,8 @@ pub(super) fn tool(model: ShellModel, host: Option<HostState>) -> McpTool {
              text: a struct is an object with `_type`, a unit variant its name, \
              `Variant(x)` is {\"Variant\": x}, an id its number, None is null. `fields` \
              keeps only those top-level fields. What is secret in it (a recovery \
-             phrase, a PIN, a join code) is {\"_type\": \"Secret\"} and nothing else. \
+             phrase, a join code) is {\"_type\": \"Secret\"} and nothing else, and of a \
+             PIN it holds only whether one is typed. \
              `hash` changes whenever any other field does. \
              `system` is what the platform shell adds, and is not hidden: its \
              `clipboard` holds what was copied last, whole, also a join code or a \

@@ -97,8 +97,8 @@ impl ViewState {
         left
     }
 
-    /// When time next changes what is on show: a notice leaves or comes, or
-    /// a move takes so long that it is said.
+    /// When time next changes what is on show: a notice leaves or comes, a
+    /// move takes so long that it is said, or no key is seen.
     pub fn next_expiry(&self) -> Option<i64> {
         let due = match self.microphone_away {
             MicrophoneAway::Due(at) => Some(at),
@@ -110,6 +110,7 @@ impl ViewState {
             .filter(|&at| at != NEVER)
             .chain(due)
             .chain(self.moving.next_due())
+            .chain(self.keys.next_due())
             .min()
     }
 }

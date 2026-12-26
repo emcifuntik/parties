@@ -143,8 +143,9 @@ struct Signals {
     camera_menu: Signal<Option<CameraMenu>>,
     music_menu: Signal<Option<MusicMenu>>,
     music_heard: Signal<Vec<MusicHeard>>,
-    /// The dialog about a key; the text of its field is stale here, the
-    /// input owns it.
+    /// The dialog about a key; the name in its field is stale here, the
+    /// input owns it, and what is typed as a PIN is not here at all
+    /// ([`key_fields`]).
     key_dialog: Signal<Option<KeyDialog>>,
     key_dialog_text: Signal<String>,
     /// The picture being adjusted; its zoom and its middle are stale
@@ -359,14 +360,6 @@ fn crop_now(stored: Option<PictureCrop>, zoom: i32, center: (f32, f32)) -> Optio
     stored.map(|crop| crop.at(zoom, center))
 }
 
-/// The stored dialog about a key with the text its field holds.
-fn key_dialog_now(stored: Option<KeyDialog>, text: String) -> Option<KeyDialog> {
-    stored.map(|mut dialog| {
-        dialog.set_text(text);
-        dialog
-    })
-}
-
 /// The stored dialog with the text its name field holds.
 fn prompt_now(stored: Option<Prompt>, name: String) -> Option<Prompt> {
     stored.map(|mut prompt| {
@@ -419,6 +412,7 @@ struct Inner {
     /// How much of it was carried out ([`ShellModel::lets_go`]).
     let_go_seen: AtomicU64,
     updates: updates::UpdatesPlace,
+    key_fields: key_fields::KeyFields,
     people: people::PeoplePlace,
     holding: holding::Holding,
     stream_pictures: stream_surfaces::StreamPictures,
@@ -464,12 +458,15 @@ impl ShellModel {
             state,
             Arc::new(move |model: &ShellModel, command| {
                 let mut state = model.snapshot();
+                let typed = matches!(command, Command::KeyDialogAccept)
+                    .then(|| model.take_typed_pin())
+                    .flatten();
                 // A panic in an earlier command cannot leave the fixture core
                 // in a state worse than "one command lost", so a poisoned
                 // lock is still usable.
                 core.lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .handle(&mut state, command);
+                    .handle_with_pin(&mut state, command, typed);
                 model.apply(state);
             }),
         );
@@ -480,6 +477,7 @@ impl ShellModel {
     /// A model whose commands go to `handler`: the seam for the client core.
     pub fn with_handler(mut state: ShellState, handler: CommandHandler) -> Self {
         let chat_pictures = chat_pictures::ChatPictures::of(&mut state.chat);
+        let key_fields = key_fields::KeyFields::new(state.key_dialog.as_ref());
         let signals = Signals {
             light: Signal::new(state.light),
             backdrop_blur: Signal::new(state.backdrop_blur),
@@ -630,6 +628,7 @@ impl ShellModel {
                 let_go: Signal::new(0),
                 let_go_seen: AtomicU64::new(0),
                 updates: updates::UpdatesPlace::new(),
+                key_fields,
                 people: people::PeoplePlace::new(),
                 holding: holding::Holding::new(),
                 stream_pictures: stream_surfaces::StreamPictures::new(),
@@ -846,10 +845,7 @@ impl ShellModel {
             camera_menu: signals.camera_menu.get_untracked(),
             music_menu: signals.music_menu.get_untracked(),
             music_heard: self.music_heard_now(),
-            key_dialog: key_dialog_now(
-                signals.key_dialog.get_untracked(),
-                signals.key_dialog_text.get_untracked(),
-            ),
+            key_dialog: self.key_dialog_now(false),
             crop: crop_now(
                 signals.crop.get_untracked(),
                 signals.crop_zoom.get_untracked(),
@@ -1036,6 +1032,7 @@ impl ShellModel {
         if let Some(text) = state.key_dialog.as_ref().and_then(KeyDialog::text) {
             set_if_changed(&signals.key_dialog_text, text.to_owned());
         }
+        self.inner.key_fields.follow(state.key_dialog.as_ref());
         set_if_changed(&signals.key_dialog, state.key_dialog);
         if let Some(crop) = &state.crop {
             set_if_changed(&signals.crop_zoom, crop.zoom);
@@ -1510,6 +1507,9 @@ impl ShellModel {
         let Some(Layer::Dialog(dialog)) = state.topmost() else {
             return KeyOutcome::Nothing;
         };
+        if dialog == Dialog::Key && self.enter_in_pin(state.key_dialog.as_ref()) {
+            return KeyOutcome::Done;
+        }
         match state.default_action(dialog) {
             Some(command) => {
                 self.dispatch(command);
@@ -1805,18 +1805,6 @@ impl ShellModel {
     /// the picture edits it in place.
     pub fn crop_center_signal(&self) -> Signal<(f32, f32)> {
         self.inner.signals.crop_center.clone()
-    }
-
-    /// The dialog about a key, with the text its field holds right now.
-    pub fn key_dialog(&self) -> Option<KeyDialog> {
-        let signals = &self.inner.signals;
-        key_dialog_now(signals.key_dialog.get(), signals.key_dialog_text.get())
-    }
-
-    /// The field of the dialog about a key: a name, or a PIN. The text
-    /// input edits it in place.
-    pub fn key_dialog_text_signal(&self) -> Signal<String> {
-        self.inner.signals.key_dialog_text.clone()
     }
 
     /// The share dialog, while it is open.
@@ -2196,6 +2184,7 @@ impl ShellModel {
         set_if_changed(&signals.camera_menu, state.camera_menu);
         set_if_changed(&signals.music_menu, state.music_menu);
         self.set_music_heard(state.music_heard, Some(&base.music_heard));
+        self.inner.key_fields.follow(state.key_dialog.as_ref());
         set_if_changed(&signals.key_dialog, state.key_dialog);
         set_if_changed(&signals.crop, state.crop);
         set_if_changed(&signals.open_list, state.open_list);
@@ -2229,6 +2218,7 @@ mod chat_pictures;
 mod first_run;
 mod history;
 mod holding;
+mod key_fields;
 mod members;
 mod menus;
 mod people;

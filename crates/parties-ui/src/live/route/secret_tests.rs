@@ -3,15 +3,18 @@
 
 use core::fmt::Debug;
 
+use parties_identity::pin::Pin;
 use parties_proto::v2;
 
-use super::super::effect::{Answer, JoinTarget, Looked, Outcome};
+use super::super::effect::{Answer, JoinTarget, KeyOutcome, KeyRequestId, Looked, Outcome};
 use super::super::project::project;
 use super::super::target;
 use super::super::testing::{NOW, created_code, one_party};
 use super::super::view::{JoinLine, Owned};
 use super::*;
-use crate::model::{BackupPhrase, CheckedPhrase, JoinQr, KeyPin, RestoreIdentity};
+use crate::model::{
+    BackupPhrase, CheckedPhrase, JoinQr, KeyPin, KeyReply, PinAsked, RestoreIdentity, TypedPin,
+};
 use crate::view_model::ShellModel;
 
 /// Twelve words that are in no text of the application.
@@ -23,6 +26,10 @@ const PIN: &str = "918273645";
 
 fn words() -> Vec<String> {
     PHRASE.map(str::to_owned).to_vec()
+}
+
+fn pin() -> Pin {
+    Pin::new(PIN.to_owned())
 }
 
 fn code() -> String {
@@ -100,12 +107,7 @@ fn no_state_of_the_window_prints_a_phrase_a_pin_or_a_join_code() {
         written: false,
         in_passkey: false,
     };
-    let pin = KeyPin {
-        party: "Night Shift".to_owned(),
-        pin: PIN.to_owned().into(),
-        shown: true,
-        attempts_left: 3,
-    };
+    let asked = KeyPin::new(PinAsked::First, 3, 1);
     let qr = JoinQr {
         link: link().into(),
         party: "Night Shift".to_owned(),
@@ -116,11 +118,13 @@ fn no_state_of_the_window_prints_a_phrase_a_pin_or_a_join_code() {
         window(Some(Onboarding::Backup(backup)), None, None),
         window(Some(Onboarding::Restore(restoring())), None, None),
         window(None, Some(KeyDialog::RecoveryPhrase(words().into())), None),
-        window(None, Some(KeyDialog::Pin(pin)), None),
+        window(None, Some(KeyDialog::Pin(asked)), None),
         window(None, None, Some(Prompt::JoinCode(made()))),
         window(None, None, Some(Prompt::JoinQr(qr))),
     ] {
         let mut view = view;
+        // On its way to the key, for the one turn.
+        view.keys.typed = Some(TypedPin::Pin(pin()));
         view.front = Some(1);
         view.view = View::Party(PartyId(1));
         view.party_settings = Some(PartySettingsPage::JoinCodes);
@@ -143,6 +147,9 @@ fn nothing_that_goes_out_or_comes_back_prints_them() {
         join_code: None,
         code: code(),
     };
+    let request = KeyRequestId::NONE.next();
+    let answer = |reply| Effect::AnswerKey { request, reply };
+    let key_came = |came| Outcome::Key { request, came };
     let lookup = target::lookup(&code()).expect("a whole code");
     let sent = [
         Effect::Join(JoinTarget {
@@ -158,6 +165,8 @@ fn nothing_that_goes_out_or_comes_back_prints_them() {
             text: phrase(),
             said: String::new(),
         },
+        answer(KeyReply::Pin(pin())),
+        answer(KeyReply::NewPin(pin())),
     ];
     let came = [
         Outcome::IdentityCreated {
@@ -167,9 +176,10 @@ fn nothing_that_goes_out_or_comes_back_prints_them() {
             words: words().into(),
             read: Err(String::new()),
         },
-        Outcome::KeyIdentityCreated {
+        key_came(KeyOutcome::Created {
             words: Some(words().into()),
-        },
+        }),
+        key_came(KeyOutcome::Words(words().into())),
         Outcome::RecoveryPhrase(Ok(words().into())),
         Outcome::Looked {
             address: code().into(),

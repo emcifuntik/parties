@@ -119,9 +119,7 @@ fn dialogs() -> Vec<(&'static str, Dialog, ShellState)> {
             fixtures::app::with_updates(glass_shell(&pictures), "list").expect("a list"),
         ),
     ];
-    for name in [
-        "unlock", "intro", "linked", "problem", "touch", "pin", "name", "no-key",
-    ] {
+    for name in fixtures::KEY_DIALOGS {
         let state = glass_key_dialog(&pictures, name).expect("a dialog about a key");
         found.push(("a dialog about a key", Dialog::Key, state));
     }

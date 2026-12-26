@@ -580,7 +580,7 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity, roo
         .gap(20.0)
         .push(field_label(tokens, msg::onboarding_key_place()), 16.0);
     let mut homes = Tall::new();
-    for home in KeyHome::ALL {
+    for home in model.keys().offer.homes() {
         homes = homes.gap(9.0).push(
             choice_card(
                 tokens,
@@ -826,8 +826,8 @@ fn restore_card(
         .gap(15.0);
     let mut content = Tall::new();
     // The key on record is brought back by what keeps it only.
-    let methods = restore.methods();
-    for (index, method) in methods.iter().copied().enumerate() {
+    let methods = model.keys().offer.restores(restore);
+    for (index, method) in methods.into_iter().enumerate() {
         if index > 0 {
             content = content.gap(17.0);
         }

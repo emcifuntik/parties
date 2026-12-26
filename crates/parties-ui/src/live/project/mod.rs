@@ -13,6 +13,7 @@ mod diagnostics;
 #[cfg(test)]
 mod diagnostics_tests;
 mod going;
+mod keys;
 mod moves;
 mod party;
 mod party_rules;
@@ -46,7 +47,7 @@ use super::source::{PartyData, SessionSource, Sources};
 use super::text;
 use super::view::ViewState;
 use crate::model::{
-    Access, Avatar, ChannelId, Chat, Home, IdentityCard, InputMode, KeyStorage, Keys, MemberList,
+    Access, Avatar, ChannelId, Chat, Home, IdentityCard, InputMode, KeyStorage, MemberList,
     Onboarding, PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink, PartyName, PartyTab,
     PictureCrop, Presence, Profile, Reconnecting, RoomPreview, RoomRef, SelfState, ShellState,
     StorageSettings, Switcher, UserId, VideoSettings, View, VoiceSettings,
@@ -92,15 +93,7 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
         trust: view.trust.clone(),
         settings_page: view.settings_page,
         profile: profile(sources, view),
-        keys: Keys {
-            keys: sources
-                .client
-                .identity
-                .iter()
-                .flat_map(|identity| &identity.keys)
-                .map(|key| key.entry(now_ms))
-                .collect(),
-        },
+        keys: keys::keys(sources, view, now_ms),
         voice: voice_settings(sources, view),
         video: video_settings(sources, view),
         hotkeys: view.hotkeys.clone(),

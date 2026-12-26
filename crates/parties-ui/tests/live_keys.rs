@@ -25,7 +25,7 @@ use parties_ui::live::authenticator::{
 };
 use parties_ui::model::{
     ConfirmAction, KeyDialog, KeyFault, KeyHome, KeyKind, KeyLinkState, KeyStorage, KeyTask,
-    Onboarding, Prompt, RestoreMethod, SettingsPage, ToastKind, View,
+    Onboarding, PartyLinkLine, Prompt, RestoreMethod, SettingsPage, ToastKind, View,
 };
 
 /// The id and the seed of the first credential a [`FakeAuthenticator`]
@@ -757,6 +757,20 @@ async fn a_new_device_takes_the_identity_from_a_passkey_or_a_hardware_key() {
 
 // --- "Your keys" ---
 
+/// The parties "Passkey added" lists, once each took the key or is left for later.
+async fn links_shown(live: &Live) -> Vec<PartyLinkLine> {
+    let answered = |line: &PartyLinkLine| line.state != KeyLinkState::Linking;
+    let state = live
+        .until("where the passkey is linked", |state| {
+            matches!(&state.key_dialog, Some(KeyDialog::PasskeyLinked(links)) if links.iter().all(answered))
+        })
+        .await;
+    match state.key_dialog {
+        Some(KeyDialog::PasskeyLinked(links)) => links,
+        other => panic!("the dialog was closed: {other:?}"),
+    }
+}
+
 /// A passkey is added to an identity that has a party: the party takes
 /// the key at once, another device signs in with nothing but the passkey,
 /// and after "Remove" the party takes it no longer.
@@ -772,14 +786,7 @@ async fn a_passkey_is_added_linked_used_on_another_device_and_removed() {
     mila.dispatch(Command::AddPasskey);
     assert_eq!(mila.state().key_dialog, Some(KeyDialog::PasskeyIntro));
     mila.dispatch(Command::KeyDialogAccept);
-    let state = mila
-        .until("where the passkey is linked", |state| {
-            matches!(state.key_dialog, Some(KeyDialog::PasskeyLinked(_)))
-        })
-        .await;
-    let Some(KeyDialog::PasskeyLinked(links)) = state.key_dialog else {
-        unreachable!();
-    };
+    let links = links_shown(&mila).await;
     assert_eq!(links.len(), 1);
     assert_eq!(links[0].state, KeyLinkState::Linked);
     mila.dispatch(Command::KeyDialogAccept);
@@ -983,14 +990,7 @@ async fn a_party_that_is_away_gets_the_key_later_and_keeps_it_from_being_removed
 
     mila.dispatch(Command::AddPasskey);
     mila.dispatch(Command::KeyDialogAccept);
-    let state = mila
-        .until("where the passkey is linked", |state| {
-            matches!(state.key_dialog, Some(KeyDialog::PasskeyLinked(_)))
-        })
-        .await;
-    let Some(KeyDialog::PasskeyLinked(links)) = state.key_dialog else {
-        unreachable!();
-    };
+    let links = links_shown(&mila).await;
     let linked = |wanted: KeyLinkState| links.iter().filter(|line| line.state == wanted).count();
     assert_eq!(
         (

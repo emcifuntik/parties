@@ -135,6 +135,19 @@ fn the_button_stands_between_the_mute_and_what_sends_a_member_away() {
 }
 
 #[test]
+fn the_caret_stands_inside_the_button_and_the_words_in_its_middle() {
+    let mut shell = on_card(fixture());
+    let (x, y, width, height) = shell.bounds(BUTTON);
+    let caret = shell.bounds("profile-card-move-caret");
+    assert_eq!(caret, (x + width - 24.0, y + 12.0, 12.0, 12.0));
+    assert_eq!(height, 36.0);
+    // The words and the arrow before them, 14 wide and 8 away.
+    let label = shell.bounds("profile-card-move-label");
+    let middle = (label.0 - 22.0 + label.0 + label.2) / 2.0;
+    assert!((middle - (x + width / 2.0)).abs() <= 1.0, "{label:?}");
+}
+
+#[test]
 fn a_member_on_the_way_says_where_to_and_takes_no_press() {
     let mut shell = on_card(fixture());
     let mut state = shell.model.snapshot();

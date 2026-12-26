@@ -6,22 +6,23 @@
 
 use std::collections::HashMap;
 
+pub use self::keys::WRONG_PIN;
 use self::own_voice::{own_activity, set_muted, sync_own_activity};
 use self::{admin::AdminCore, middle::Middle};
 use super::{
     FIXTURE_FINGERPRINT, FIXTURE_PHRASE, Pictures, camera_menu, chat::other_chat, crop_of,
-    hardware_key_wait, music::music_menu, passkey_links, sample_picture, share_picker,
+    music::music_menu, sample_picture, share_picker,
 };
 use crate::{
     commands::{AdminCommand, Command},
     model::{
         AdminChannel, Avatar, BackupPhrase, CenterView, ChannelId, Chat, CheckedPhrase, Confirm,
         Corner, CreateIdentity, HardwareKeyName, History, HotkeyClash, JoinDialog, JoinHolds,
-        JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyProblem, ListField, MAX_TOASTS,
-        MessageId, MusicHeard, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId, PartyLink,
-        PartySettingsPage, PictureCrop, Presence, Prompt, RestoreMethod, RoomId, RoomMember,
-        RoomRef, Secret, ShareKind, ShellState, StorageSettings, StreamSource, Streams, Toast,
-        ToastKind, UserId, View, VoiceBlockMenu,
+        JoinServer, KeyDialog, KeyHome, ListField, MAX_TOASTS, MessageId, MusicHeard, Nickname,
+        NicknameOf, Onboarding, PHRASE_WORDS, PartyId, PartyLink, PartySettingsPage, PictureCrop,
+        Presence, Prompt, RestoreMethod, RoomId, RoomMember, RoomRef, Secret, ShareKind,
+        ShellState, StorageSettings, StreamSource, Streams, Toast, ToastKind, UserId, View,
+        VoiceBlockMenu,
     },
     msg,
 };
@@ -420,13 +421,13 @@ impl FixtureCore {
                     name: "YubiKey 5C NFC".to_owned(),
                 }));
             }
-            Command::KeyDialogAccept => key_dialog_accept(state),
+            Command::KeyDialogAccept => keys::key_dialog_accept(state),
             // Another key, this device, the recovery phrase: each is a flow
             // of its own that starts where this dialog ends.
             Command::KeyDialogAlternative | Command::KeyDialogCancel => state.key_dialog = None,
             Command::SetPinShown(shown) => {
-                if let Some(KeyDialog::Pin(pin)) = &mut state.key_dialog {
-                    pin.shown = shown;
+                if let Some(dialog) = &mut state.key_dialog {
+                    dialog.show_pin(shown);
                 }
             }
             Command::SetInputMode(mode) => state.voice.input_mode = mode,
@@ -602,63 +603,6 @@ impl FixtureCore {
             self.next_message += 1;
         }
     }
-}
-
-/// The PIN the fixture's hardware key refuses.
-pub const WRONG_PIN: &str = "000000";
-
-fn add_key(state: &mut ShellState, kind: KeyKind, name: &str) {
-    let id = state.keys.keys.iter().map(|key| key.id).max().unwrap_or(0) + 1;
-    state.keys.keys.push(KeyEntry {
-        id,
-        kind,
-        name: name.to_owned(),
-        detail: "Added just now".to_owned(),
-    });
-}
-
-/// Goes on from the dialog about a key, as the system and the key would
-/// answer: a fixture has neither.
-fn key_dialog_accept(state: &mut ShellState) {
-    let Some(dialog) = state.key_dialog.take() else {
-        return;
-    };
-    state.key_dialog = match dialog {
-        // The system answers a wait, not a button.
-        waiting @ KeyDialog::Waiting(_) => Some(waiting),
-        KeyDialog::PasskeyIntro => {
-            add_key(state, KeyKind::Passkey, "Passkey \u{b7} Windows Hello");
-            Some(KeyDialog::PasskeyLinked(passkey_links()))
-        }
-        KeyDialog::PasskeyLinked(_) | KeyDialog::RecoveryPhrase(_) => None,
-        KeyDialog::NameHardwareKey(name) => {
-            let trimmed = name.name.trim().to_owned();
-            if trimmed.is_empty() {
-                Some(KeyDialog::NameHardwareKey(name))
-            } else {
-                add_key(state, KeyKind::HardwareKey, &trimmed);
-                None
-            }
-        }
-        KeyDialog::Pin(mut pin) => {
-            if pin.pin.is_empty() {
-                Some(KeyDialog::Pin(pin))
-            } else if *pin.pin == WRONG_PIN {
-                pin.pin.clear();
-                pin.attempts_left = pin.attempts_left.saturating_sub(1);
-                Some(KeyDialog::Pin(pin))
-            } else {
-                None
-            }
-        }
-        // "Try again" starts over where the problem came up.
-        KeyDialog::Problem(KeyProblem::PASSKEY_UNSUPPORTED) => Some(KeyDialog::PasskeyIntro),
-        KeyDialog::Problem(KeyProblem::NO_HARDWARE_KEY) => {
-            Some(KeyDialog::Waiting(hardware_key_wait()))
-        }
-        // The fixtures show those two problems only.
-        KeyDialog::Problem(_) => None,
-    };
 }
 
 /// The first run is over: the window shows Home.
@@ -1244,6 +1188,7 @@ fn toggle_reaction(state: &mut ShellState, message: MessageId, index: usize) {
 mod admin;
 pub(crate) mod chat;
 mod history;
+mod keys;
 mod lists;
 mod middle;
 pub(super) mod moves;

@@ -202,11 +202,9 @@ fn what_else_is_said_about_a_key_is_no_layer_of_the_phone() {
     let mut phone = page(me(), "keys");
     phone.sent();
     phone.change(|state| {
-        state.key_dialog = Some(KeyDialog::Problem(KeyProblem {
-            fault: KeyFault::Unavailable,
-            kind: KeyKind::Passkey,
-            task: KeyTask::Unlock,
-        }));
+        let (kind, task) = (KeyKind::Passkey, KeyTask::Unlock);
+        let problem = KeyProblem::new(KeyFault::Unavailable, kind, task);
+        state.key_dialog = Some(KeyDialog::Problem(problem));
     });
     assert_eq!(phone.sent(), [Command::KeyDialogCancel]);
     assert!(!phone.exists("sheet"));

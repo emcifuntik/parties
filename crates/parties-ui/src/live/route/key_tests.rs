@@ -2,16 +2,14 @@
 //! what its answers do to the window. The system is not asked here: the
 //! effects are compared, and the outcomes are made by hand.
 
-use core::time::Duration;
-
-use parties_core::ConnectionState;
-
-use super::super::authenticator::AuthenticatorError;
-use super::super::effect::{KeyFailure, Outcome};
-use super::super::source::{SessionKey, StoredKey};
-use super::super::testing::{NOW, data, one_party, sources};
+use super::super::authenticator::{AuthenticatorError, KeyFailure};
+use super::super::effect::{KeyAsk, KeyOutcome, Outcome};
+use super::super::testing::{NOW, asks, came, one_party, sources};
 use super::*;
-use crate::model::{HardwareKeyName, KeyFault, KeyLinkState, KeyProblem, PartyLinkLine, ToastKind};
+use crate::model::{
+    HardwareKeyName, KeyFault, KeyLinkState, KeyProblem, KeyWait, PartyLinkLine, RestoreMethod,
+    ToastKind,
+};
 
 fn go(view: &mut ViewState, sources: &Sources, command: Command) -> Vec<Effect> {
     route(view, sources, command, NOW)
@@ -35,12 +33,8 @@ fn first_run(home: KeyHome) -> ViewState {
     view
 }
 
-fn failed(kind: KeyKind, task: KeyTask, error: AuthenticatorError) -> Outcome {
-    Outcome::KeyFailed {
-        kind,
-        task,
-        failure: KeyFailure::Asked(error),
-    }
+fn failed(error: AuthenticatorError) -> KeyOutcome {
+    KeyOutcome::Failed(KeyFailure::Asked(error))
 }
 
 const KINDS: [(KeyHome, KeyKind); 2] = [
@@ -55,10 +49,13 @@ fn the_first_run_asks_the_system_for_a_passkey_or_a_hardware_key() {
         let mut view = first_run(home);
         assert_eq!(
             go(&mut view, &sources, Command::CreateIdentity),
-            [Effect::CreateKeyIdentity {
-                name: "Mila".to_owned(),
-                kind
-            }]
+            asks(
+                &view,
+                KeyAsk::Create {
+                    name: "Mila".to_owned(),
+                    kind
+                }
+            )
         );
         // The window waits, and says that the system asks twice.
         let Some(KeyDialog::Waiting(wait)) = &view.key_dialog else {
@@ -66,7 +63,7 @@ fn the_first_run_asks_the_system_for_a_passkey_or_a_hardware_key() {
         };
         assert_eq!(*wait, KeyWait::of(kind, KeyTask::Create));
         assert!(wait.line.starts_with("Windows asks twice"));
-        assert!(!wait.another_key);
+        assert_eq!(wait.instead, None);
         // One request at a time: a second press asks for nothing.
         assert!(go(&mut view, &sources, Command::CreateIdentity).is_empty());
         assert!(go(&mut view, &sources, Command::KeyDialogAccept).is_empty());
@@ -77,14 +74,8 @@ fn the_first_run_asks_the_system_for_a_passkey_or_a_hardware_key() {
         // 6.7 and 7.2).
         let words: Vec<String> = (0..12).map(|n| format!("word{n}")).collect();
         let passkey = kind == KeyKind::Passkey;
-        settle(
-            &mut view,
-            &sources,
-            Outcome::KeyIdentityCreated {
-                words: passkey.then(|| words.clone().into()),
-            },
-            NOW,
-        );
+        let given = passkey.then(|| words.clone().into());
+        came(&mut view, &sources, KeyOutcome::Created { words: given });
         assert_eq!(view.key_dialog, None);
         assert_eq!(view.display_name, "Mila");
         assert!(view.toasts.is_empty());
@@ -122,7 +113,7 @@ fn the_recovery_phrase_of_a_key_in_a_passkey_is_shown_only_after_the_passkey_ans
     identity.storage = KeyStorage::Passkey;
     assert_eq!(
         go(&mut view, &sources, Command::ShowRecoveryPhrase),
-        [Effect::ReadRecoveryPhrase]
+        asks(&view, KeyAsk::Reveal)
     );
     assert_eq!(
         view.key_dialog,
@@ -134,27 +125,13 @@ fn the_recovery_phrase_of_a_key_in_a_passkey_is_shown_only_after_the_passkey_ans
     // One request at a time.
     assert!(go(&mut view, &sources, Command::ShowRecoveryPhrase).is_empty());
     let words = crate::model::Secret::new((0..12).map(|n| format!("word{n}")).collect::<Vec<_>>());
-    settle(
-        &mut view,
-        &sources,
-        Outcome::RecoveryPhrase(Ok(words.clone())),
-        NOW,
-    );
+    came(&mut view, &sources, KeyOutcome::Words(words.clone()));
     assert_eq!(view.key_dialog, Some(KeyDialog::RecoveryPhrase(words)));
 
     // The passkey did not answer: no words, and the window says so.
     view.key_dialog = None;
     go(&mut view, &sources, Command::ShowRecoveryPhrase);
-    settle(
-        &mut view,
-        &sources,
-        failed(
-            KeyKind::Passkey,
-            KeyTask::Reveal,
-            AuthenticatorError::Cancelled,
-        ),
-        NOW,
-    );
+    came(&mut view, &sources, failed(AuthenticatorError::Cancelled));
     assert_eq!(view.key_dialog, None);
     assert_eq!(
         texts(&view),
@@ -164,15 +141,11 @@ fn the_recovery_phrase_of_a_key_in_a_passkey_is_shown_only_after_the_passkey_ans
         )]
     );
     // It gave another key: the problem says so, and "Try again" asks again.
-    settle(
+    go(&mut view, &sources, Command::ShowRecoveryPhrase);
+    came(
         &mut view,
         &sources,
-        Outcome::KeyFailed {
-            kind: KeyKind::Passkey,
-            task: KeyTask::Reveal,
-            failure: KeyFailure::WrongKey,
-        },
-        NOW,
+        KeyOutcome::Failed(KeyFailure::WrongKey),
     );
     assert!(matches!(
         view.key_dialog,
@@ -184,7 +157,7 @@ fn the_recovery_phrase_of_a_key_in_a_passkey_is_shown_only_after_the_passkey_ans
     ));
     assert_eq!(
         go(&mut view, &sources, Command::KeyDialogAccept),
-        [Effect::ReadRecoveryPhrase]
+        asks(&view, KeyAsk::Reveal)
     );
 }
 
@@ -228,13 +201,8 @@ fn every_failure_is_said_in_its_own_dialog_and_can_be_tried_again() {
     for (home, kind) in KINDS {
         for (error, fault) in failures {
             let mut view = first_run(home);
-            let asked = go(&mut view, &sources, Command::CreateIdentity);
-            settle(
-                &mut view,
-                &sources,
-                failed(kind, KeyTask::Create, error),
-                NOW,
-            );
+            go(&mut view, &sources, Command::CreateIdentity);
+            came(&mut view, &sources, failed(error));
             let problem = KeyProblem::new(fault, kind, KeyTask::Create);
             assert_eq!(view.key_dialog, Some(KeyDialog::Problem(problem)));
             // The first run is still open, and nothing was said twice.
@@ -242,7 +210,11 @@ fn every_failure_is_said_in_its_own_dialog_and_can_be_tried_again() {
             assert!(view.toasts.is_empty(), "{error:?}");
 
             // "Try again".
-            assert_eq!(go(&mut view, &sources, Command::KeyDialogAccept), asked);
+            let name = "Mila".to_owned();
+            assert_eq!(
+                go(&mut view, &sources, Command::KeyDialogAccept),
+                asks(&view, KeyAsk::Create { name, kind })
+            );
             assert!(matches!(view.key_dialog, Some(KeyDialog::Waiting(_))));
         }
     }
@@ -256,12 +228,7 @@ fn no_security_key_found_is_said_only_when_none_answered() {
     let title_after = |error| {
         let mut view = first_run(KeyHome::HardwareKey);
         go(&mut view, &sources, Command::CreateIdentity);
-        settle(
-            &mut view,
-            &sources,
-            failed(KeyKind::HardwareKey, KeyTask::Create, error),
-            NOW,
-        );
+        came(&mut view, &sources, failed(error));
         match view.key_dialog {
             Some(KeyDialog::Problem(problem)) => problem.title(),
             other => panic!("a problem, not {other:?}"),
@@ -288,15 +255,10 @@ fn no_security_key_found_is_said_only_when_none_answered() {
 #[test]
 fn keep_it_on_this_device_is_the_way_around_at_the_first_run() {
     let sources = sources(vec![]);
-    for (home, kind) in KINDS {
+    for (home, _) in KINDS {
         let mut view = first_run(home);
         go(&mut view, &sources, Command::CreateIdentity);
-        settle(
-            &mut view,
-            &sources,
-            failed(kind, KeyTask::Create, AuthenticatorError::NoPrf),
-            NOW,
-        );
+        came(&mut view, &sources, failed(AuthenticatorError::NoPrf));
         assert!(go(&mut view, &sources, Command::KeyDialogAlternative).is_empty());
         assert_eq!(view.key_dialog, None);
         assert!(matches!(
@@ -327,48 +289,31 @@ fn a_cancel_is_a_notice_and_the_users_own_cancel_is_silent() {
     ];
     for (task, said) in cases {
         let mut view = ViewState::new(true, "Mila");
-        view.key_dialog = Some(KeyDialog::Waiting(KeyWait::of(KeyKind::Passkey, task)));
-        settle(
-            &mut view,
-            &sources,
-            failed(KeyKind::Passkey, task, AuthenticatorError::Cancelled),
-            NOW,
-        );
+        view.begin_key_request(KeyKind::Passkey, task, NOW);
+        came(&mut view, &sources, failed(AuthenticatorError::Cancelled));
         assert_eq!(view.key_dialog, None);
         assert_eq!(texts(&view), [(said, ToastKind::Failed)]);
     }
 
     let mut view = first_run(KeyHome::Passkey);
     go(&mut view, &sources, Command::CreateIdentity);
+    let request = view.keys.request().expect("the passkey is asked");
     assert_eq!(
         go(&mut view, &sources, Command::KeyDialogCancel),
-        [Effect::CancelKey]
+        [Effect::CancelKey { request }]
     );
     assert_eq!(view.key_dialog, None);
-    settle(
-        &mut view,
-        &sources,
-        failed(
-            KeyKind::Passkey,
-            KeyTask::Create,
-            AuthenticatorError::Cancelled,
-        ),
-        NOW,
-    );
+    let came_late = failed(AuthenticatorError::Cancelled);
+    let late = Outcome::Key {
+        request,
+        came: came_late,
+    };
+    settle(&mut view, &sources, late, NOW);
     assert_eq!(view.key_dialog, None);
     assert!(view.toasts.is_empty());
     // The next cancel in the system's dialog is told again.
     go(&mut view, &sources, Command::CreateIdentity);
-    settle(
-        &mut view,
-        &sources,
-        failed(
-            KeyKind::Passkey,
-            KeyTask::Create,
-            AuthenticatorError::Cancelled,
-        ),
-        NOW,
-    );
+    came(&mut view, &sources, failed(AuthenticatorError::Cancelled));
     assert_eq!(texts(&view).len(), 1);
 
     // A dialog that does not wait is closed without a request to end.
@@ -376,21 +321,21 @@ fn a_cancel_is_a_notice_and_the_users_own_cancel_is_silent() {
     assert!(go(&mut view, &sources, Command::KeyDialogCancel).is_empty());
 }
 
-/// The request ended well although the wait was closed in the same
-/// moment: the identity is there, and the window follows.
+/// The key answered and the identity is being stored as "Cancel" is
+/// pressed: it is too late for it, nothing says that no identity was made,
+/// and the window follows.
 #[test]
-fn an_identity_that_was_made_is_entered_even_after_a_cancel() {
+fn an_identity_that_is_being_made_is_entered_even_after_a_cancel() {
     let sources = sources(vec![]);
     let mut view = first_run(KeyHome::HardwareKey);
     go(&mut view, &sources, Command::CreateIdentity);
-    go(&mut view, &sources, Command::KeyDialogCancel);
-    settle(
-        &mut view,
-        &sources,
-        Outcome::KeyIdentityCreated { words: None },
-        NOW,
-    );
+    let request = view.keys.request().expect("the key is asked");
+    assert!(view.keys.keep_answer(request));
+    assert!(go(&mut view, &sources, Command::KeyDialogCancel).is_empty());
+    assert!(matches!(view.key_dialog, Some(KeyDialog::Waiting(_))));
+    came(&mut view, &sources, KeyOutcome::Created { words: None });
     assert_eq!((view.onboarding.as_ref(), view.view), (None, View::Home));
+    assert_eq!((view.key_dialog.as_ref(), view.toasts.len()), (None, 0));
 }
 
 #[test]
@@ -398,15 +343,12 @@ fn a_key_that_could_not_be_kept_is_a_notice() {
     let sources = sources(vec![]);
     let mut view = first_run(KeyHome::Passkey);
     go(&mut view, &sources, Command::CreateIdentity);
-    settle(
+    came(
         &mut view,
         &sources,
-        Outcome::KeyFailed {
-            kind: KeyKind::Passkey,
-            task: KeyTask::Create,
-            failure: KeyFailure::NotKept("This device's keystore refused.".to_owned()),
-        },
-        NOW,
+        KeyOutcome::Failed(KeyFailure::NotKept(
+            "This device's keystore refused.".to_owned(),
+        )),
     );
     assert_eq!(view.key_dialog, None);
     assert_eq!(
@@ -431,7 +373,7 @@ fn an_identity_comes_back_from_its_passkey_or_its_hardware_key() {
         go(&mut view, &sources, Command::SetRestoreMethod(method));
         assert_eq!(
             go(&mut view, &sources, Command::RestoreIdentity),
-            [Effect::RestoreKeyIdentity { kind }]
+            asks(&view, KeyAsk::Restore { kind })
         );
         assert_eq!(
             view.key_dialog,
@@ -439,11 +381,10 @@ fn an_identity_comes_back_from_its_passkey_or_its_hardware_key() {
         );
 
         // What answered has no passkey of this app.
-        settle(
+        came(
             &mut view,
             &sources,
-            failed(kind, KeyTask::Restore, AuthenticatorError::NoCredential),
-            NOW,
+            failed(AuthenticatorError::NoCredential),
         );
         let problem = KeyProblem::new(KeyFault::NoCredential, kind, KeyTask::Restore);
         assert_eq!(view.key_dialog, Some(KeyDialog::Problem(problem)));
@@ -451,13 +392,12 @@ fn an_identity_comes_back_from_its_passkey_or_its_hardware_key() {
         // "Try again".
         assert_eq!(
             go(&mut view, &sources, Command::KeyDialogAccept),
-            [Effect::RestoreKeyIdentity { kind }]
+            asks(&view, KeyAsk::Restore { kind })
         );
-        settle(
+        came(
             &mut view,
             &sources,
-            failed(kind, KeyTask::Restore, AuthenticatorError::NoCredential),
-            NOW,
+            failed(AuthenticatorError::NoCredential),
         );
         // "Use recovery phrase instead".
         go(&mut view, &sources, Command::KeyDialogAlternative);
@@ -470,7 +410,7 @@ fn an_identity_comes_back_from_its_passkey_or_its_hardware_key() {
         // And when it answers, the identity is there.
         go(&mut view, &sources, Command::SetRestoreMethod(method));
         go(&mut view, &sources, Command::RestoreIdentity);
-        settle(&mut view, &sources, Outcome::IdentityRestored, NOW);
+        came(&mut view, &sources, KeyOutcome::Restored);
         assert_eq!(view.key_dialog, None);
         assert_eq!((view.onboarding.as_ref(), view.view), (None, View::Home));
     }
@@ -488,9 +428,12 @@ fn a_passkey_identity_is_unlocked_by_its_passkey_or_its_phrase() {
     )));
     assert_eq!(
         go(&mut view, &sources, Command::RestoreIdentity),
-        [Effect::UnlockKey {
-            kind: KeyKind::Passkey
-        }]
+        asks(
+            &view,
+            KeyAsk::Unlock {
+                kind: KeyKind::Passkey
+            }
+        )
     );
     assert_eq!(
         view.key_dialog,
@@ -501,15 +444,10 @@ fn a_passkey_identity_is_unlocked_by_its_passkey_or_its_phrase() {
     );
 
     // Another passkey answered: nothing is taken from it.
-    settle(
+    came(
         &mut view,
         &sources,
-        Outcome::KeyFailed {
-            kind: KeyKind::Passkey,
-            task: KeyTask::Unlock,
-            failure: KeyFailure::WrongKey,
-        },
-        NOW,
+        KeyOutcome::Failed(KeyFailure::WrongKey),
     );
     let problem = KeyProblem::new(KeyFault::WrongKey, KeyKind::Passkey, KeyTask::Unlock);
     assert_eq!(view.key_dialog, Some(KeyDialog::Problem(problem)));
@@ -548,7 +486,7 @@ fn a_passkey_identity_is_unlocked_by_its_passkey_or_its_phrase() {
         Command::SetRestoreMethod(RestoreMethod::Passkey),
     );
     go(&mut view, &sources, Command::RestoreIdentity);
-    settle(&mut view, &sources, Outcome::IdentityRestored, NOW);
+    came(&mut view, &sources, KeyOutcome::Restored);
     assert_eq!(view.key_dialog, None);
     assert_eq!(view.onboarding, None);
 }
@@ -575,24 +513,22 @@ fn a_hardware_key_identity_is_unlocked_by_its_hardware_key_only() {
     ));
     assert_eq!(
         go(&mut view, &sources, Command::RestoreIdentity),
-        [Effect::UnlockKey {
-            kind: KeyKind::HardwareKey
-        }]
+        asks(
+            &view,
+            KeyAsk::Unlock {
+                kind: KeyKind::HardwareKey
+            }
+        )
     );
     let Some(KeyDialog::Waiting(wait)) = &view.key_dialog else {
         panic!("the wait is open");
     };
     assert_eq!(wait.note, "Needed each time Parties starts.");
 
-    settle(
+    came(
         &mut view,
         &sources,
-        failed(
-            KeyKind::HardwareKey,
-            KeyTask::Unlock,
-            AuthenticatorError::NoAuthenticator,
-        ),
-        NOW,
+        failed(AuthenticatorError::NoAuthenticator),
     );
     let Some(KeyDialog::Problem(problem)) = view.key_dialog else {
         panic!("a problem");
@@ -611,7 +547,7 @@ fn a_hardware_key_identity_is_unlocked_by_its_hardware_key_only() {
     view.prompt = None;
 
     go(&mut view, &sources, Command::RestoreIdentity);
-    settle(&mut view, &sources, Outcome::IdentityRestored, NOW);
+    came(&mut view, &sources, KeyOutcome::Restored);
     assert_eq!(
         (view.onboarding.as_ref(), view.key_dialog.as_ref()),
         (None, None)
@@ -627,9 +563,12 @@ fn a_passkey_is_added_after_its_explanation_and_shows_its_links() {
     // "Create passkey".
     assert_eq!(
         go(&mut view, &sources, Command::KeyDialogAccept),
-        [Effect::AddKey {
-            kind: KeyKind::Passkey
-        }]
+        asks(
+            &view,
+            KeyAsk::Add {
+                kind: KeyKind::Passkey
+            }
+        )
     );
     assert_eq!(
         view.key_dialog,
@@ -653,15 +592,13 @@ fn a_passkey_is_added_after_its_explanation_and_shows_its_links() {
             state: KeyLinkState::Later,
         },
     ];
-    settle(
+    came(
         &mut view,
         &sources,
-        Outcome::KeyAdded {
-            kind: KeyKind::Passkey,
+        KeyOutcome::Added {
             key: 2,
             links: links.clone(),
         },
-        NOW,
     );
     assert_eq!(view.key_dialog, Some(KeyDialog::PasskeyLinked(links)));
     // "Done".
@@ -671,12 +608,7 @@ fn a_passkey_is_added_after_its_explanation_and_shows_its_links() {
     // The provider has a passkey of this identity already.
     go(&mut view, &sources, Command::AddPasskey);
     go(&mut view, &sources, Command::KeyDialogAccept);
-    settle(
-        &mut view,
-        &sources,
-        failed(KeyKind::Passkey, KeyTask::Add, AuthenticatorError::Exists),
-        NOW,
-    );
+    came(&mut view, &sources, failed(AuthenticatorError::Exists));
     let Some(KeyDialog::Problem(problem)) = view.key_dialog else {
         panic!("a problem");
     };
@@ -685,9 +617,12 @@ fn a_passkey_is_added_after_its_explanation_and_shows_its_links() {
     // "Try again" asks the system again, without the explanation.
     assert_eq!(
         go(&mut view, &sources, Command::KeyDialogAccept),
-        [Effect::AddKey {
-            kind: KeyKind::Passkey
-        }]
+        asks(
+            &view,
+            KeyAsk::Add {
+                kind: KeyKind::Passkey
+            }
+        )
     );
 }
 
@@ -697,19 +632,20 @@ fn a_hardware_key_is_added_and_then_named() {
     let mut view = ViewState::new(true, "Mila");
     assert_eq!(
         go(&mut view, &sources, Command::AddHardwareKey),
-        [Effect::AddKey {
-            kind: KeyKind::HardwareKey
-        }]
+        asks(
+            &view,
+            KeyAsk::Add {
+                kind: KeyKind::HardwareKey
+            }
+        )
     );
-    settle(
+    came(
         &mut view,
         &sources,
-        Outcome::KeyAdded {
-            kind: KeyKind::HardwareKey,
+        KeyOutcome::Added {
             key: 5,
             links: Vec::new(),
         },
-        NOW,
     );
     assert_eq!(
         view.key_dialog,
@@ -738,58 +674,16 @@ fn a_hardware_key_is_added_and_then_named() {
     // Closing the last step keeps the key under the name it was stored
     // with: nothing is asked for.
     go(&mut view, &sources, Command::AddHardwareKey);
-    settle(
+    came(
         &mut view,
         &sources,
-        Outcome::KeyAdded {
-            kind: KeyKind::HardwareKey,
+        KeyOutcome::Added {
             key: 6,
             links: Vec::new(),
         },
-        NOW,
     );
     assert!(go(&mut view, &sources, Command::KeyDialogCancel).is_empty());
     assert_eq!((view.key_dialog.as_ref(), view.key_named), (None, None));
-}
-
-/// A party that comes back by itself is told of the keys it does not hold
-/// yet; an identity without a passkey or a hardware key has none to tell.
-#[test]
-fn a_party_that_is_back_is_given_the_keys_it_lacks() {
-    let mut away = one_party();
-    data(&mut away).connection = ConnectionState::Reconnecting {
-        attempt: 1,
-        retry_in: Duration::ZERO,
-    };
-    let mut back = one_party();
-    let mut view = ViewState::new(true, "Mila");
-    assert!(sessions_changed(&mut view, &away.sessions, &back, NOW).is_empty());
-
-    let Some(identity) = &mut back.client.identity else {
-        panic!("an identity");
-    };
-    identity.keys = vec![StoredKey {
-        id: 2,
-        kind: KeyKind::Passkey,
-        label: "Passkey".to_owned(),
-        added_at_ms: NOW,
-        last_used_at_ms: None,
-    }];
-    assert_eq!(
-        sessions_changed(&mut view, &away.sessions, &back, NOW),
-        [Effect::LinkKeys {
-            session: SessionKey(1)
-        }]
-    );
-    // A party that was joined since the key was added is given it too.
-    assert_eq!(
-        sessions_changed(&mut view, &[], &back, NOW),
-        [Effect::LinkKeys {
-            session: SessionKey(1)
-        }]
-    );
-    // Connected before and after: nothing is asked again.
-    assert!(sessions_changed(&mut view, &back.sessions, &back, NOW).is_empty());
 }
 
 #[test]
@@ -811,77 +705,4 @@ fn a_key_is_added_only_to_an_identity_in_use() {
     )));
     assert!(go(&mut view, &sources, Command::AddHardwareKey).is_empty());
     assert_eq!(view.key_dialog, None);
-}
-
-#[test]
-fn a_key_is_removed_after_a_question() {
-    let mut sources = one_party();
-    let Some(identity) = &mut sources.client.identity else {
-        panic!("an identity");
-    };
-    identity.keys = vec![
-        StoredKey {
-            id: 2,
-            kind: KeyKind::Passkey,
-            label: "Passkey".to_owned(),
-            added_at_ms: NOW,
-            last_used_at_ms: None,
-        },
-        StoredKey {
-            id: 3,
-            kind: KeyKind::HardwareKey,
-            label: "Blue YubiKey".to_owned(),
-            added_at_ms: NOW,
-            last_used_at_ms: None,
-        },
-    ];
-    let mut view = ViewState::new(true, "Mila");
-    // A key the identity does not have.
-    assert!(go(&mut view, &sources, Command::RemoveKey(9)).is_empty());
-    assert_eq!(view.prompt, None);
-
-    assert!(go(&mut view, &sources, Command::RemoveKey(3)).is_empty());
-    let Some(Prompt::Confirm(confirm)) = view.prompt.clone() else {
-        panic!("a question first");
-    };
-    assert_eq!(confirm.action, ConfirmAction::RemoveKey(3));
-    assert_eq!(confirm.title, "Remove Blue YubiKey?");
-    assert_eq!(
-        confirm.body,
-        "Your parties stop taking this key, and this device forgets it. The hardware key itself keeps what is on it."
-    );
-    assert_eq!(confirm.accept, "Remove");
-    assert_eq!(
-        go(&mut view, &sources, Command::AcceptPrompt),
-        [Effect::RemoveKey { key: 3 }]
-    );
-    assert_eq!(view.prompt, None);
-
-    // The passkey stays with its provider, and the question says so.
-    go(&mut view, &sources, Command::RemoveKey(2));
-    let Some(Prompt::Confirm(confirm)) = view.prompt.take() else {
-        panic!("a question first");
-    };
-    assert!(confirm.body.ends_with("delete it there too."));
-
-    settle(&mut view, &sources, Outcome::KeyRemoved(Ok(())), NOW);
-    settle(
-        &mut view,
-        &sources,
-        Outcome::KeyRemoved(Err(
-            "Connect to Cinema Sunday first: it takes this key, and has to be told to stop."
-                .to_owned(),
-        )),
-        NOW,
-    );
-    assert_eq!(
-        texts(&view),
-        [
-            ("Key removed", ToastKind::Done),
-            (
-                "Connect to Cinema Sunday first: it takes this key, and has to be told to stop.",
-                ToastKind::Failed
-            ),
-        ]
-    );
 }

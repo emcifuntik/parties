@@ -103,6 +103,12 @@ impl ViewState {
                 },
                 // Nobody is on the way into a room for it.
                 Effect::JoinVoice(join) => self.room_presses.ended(join.number),
+                Effect::AskKey { request, .. } if self.keys.request() == Some(*request) => {
+                    self.end_key_request();
+                }
+                Effect::RemoveKey { key } => {
+                    self.keys.removing.retain(|removing| removing != key);
+                }
                 _ => {}
             }
         }
