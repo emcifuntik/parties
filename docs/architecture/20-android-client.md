@@ -539,7 +539,8 @@ The translator runs our code for ARM, but the system and the graphics are those 
   application, and `assets/LICENSE.txt`. The release build makes them by itself (`host/app/licences.gradle`), so it wants cargo and `ANDROID_NDK_HOME`,
   and the network once, for the POMs of the Java libraries: `./gradlew :app:javaLibraries` fetches them. They name 331 crates, 17 works inside of them, 45
   Java libraries, three works inside of Kotlin's, the NDK in two entries and the standard library of Rust, and make the package 0.25 MB larger. **Nothing in the application reads them yet**: the page comes with
-  the phone layout, and the reading after it. Made here with stand-ins for the POMs, which this computer had not kept.
+  the phone layout, and the reading after it. Made with the real POMs on
+  2026-12-26: all 45 name Apache-2.0. The package with them started in the emulator, over the one before.
 - **`check_apk.py` looks for all four in the finished package.** It reads the names from the sources, so a method that is new in Rust and
   missing in the rules is found there.
 - **The icon** is the mark in one drawing, made by `packaging/icons/make.py`: on the accent, in a circle of 66 of its 108 dp, which every
