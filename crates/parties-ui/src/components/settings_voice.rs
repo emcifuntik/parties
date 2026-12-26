@@ -385,7 +385,7 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
             tokens,
             ("voice-sensitivity", msg::voice_sensitivity()),
             model.sensitivity_signal(),
-            (VoiceSettings::METER_FLOOR_DB, 0),
+            VoiceSettings::SENSITIVITY_RANGE,
         ))
         .child(Spacer::new().height(10.0))
         .child(note(tokens.text_muted, msg::voice_sensitivity_hint()));
@@ -538,7 +538,7 @@ fn output_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> St
                         tokens,
                         ("voice-output-volume", msg::voice_output_volume()),
                         model.output_volume_signal(),
-                        (0, 100),
+                        VoiceSettings::OUTPUT_VOLUME_RANGE,
                     )),
             ],
         ),

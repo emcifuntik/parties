@@ -18,7 +18,7 @@ use super::{
     tokens,
 };
 use crate::{
-    model::{Member, MemberGroup, Presence, name_matches},
+    model::{FoundGroup, Member, Presence},
     msg,
     theme::{
         Animated, Exit, TextRole, Tokens,
@@ -52,7 +52,7 @@ impl Component for MemberList {
         let tokens = tokens(ctx);
         let model = ctx.props::<ShellModel>().clone();
         let members = model.members();
-        let query = model.member_search().trim().to_lowercase();
+        let typed = model.member_search();
 
         let card_of = model.profile_card_user();
 
@@ -60,17 +60,9 @@ impl Component for MemberList {
         // that a member who is gone (or whom a search no longer finds)
         // gives the whole of it back as the row fades.
         let mut list = Column::new().width(FILL).keeps_leaving().arrows();
-        for group in &members.groups {
-            let shown: Vec<&Member> = group
-                .members
-                .iter()
-                .filter(|member| name_matches(&member.name, &query))
-                .collect();
-            if shown.is_empty() {
-                continue;
-            }
-            list = list.child(group_header(&tokens, group, query.is_empty()));
-            for member in shown {
+        for group in members.found_by(&typed) {
+            list = list.child(group_header(&tokens, &group));
+            for member in group.members {
                 list = list.child(
                     Column::new()
                         .key(format!("member-place-{}", member.user.0))
@@ -87,10 +79,8 @@ impl Component for MemberList {
                 );
             }
         }
-        // "Show more" counts members the list does not hold, so it cannot
-        // say how many of them match a search.
-        if members.hidden > 0 && query.is_empty() {
-            list = list.child(show_more(&tokens, members.hidden));
+        if let Some(hidden) = members.hidden_from(&typed) {
+            list = list.child(show_more(&tokens, hidden));
         }
 
         Column::new()
@@ -137,14 +127,14 @@ fn search_field(tokens: &Tokens, model: &ShellModel) -> Row {
     )
 }
 
-fn group_header(tokens: &Tokens, group: &MemberGroup, show_count: bool) -> Row {
+fn group_header(tokens: &Tokens, group: &FoundGroup<'_>) -> Row {
     let mut header = Row::new()
         .width(FILL)
         .padding_custom(Padding::new().top(12.0).right(8.0).bottom(6.0).left(8.0))
         .align_items(Alignment::Center)
         .justify(Justify::SpaceBetween)
-        .child(text(TextRole::Control, tokens.text_muted, &group.title));
-    if let Some(count) = group.count.filter(|_| show_count) {
+        .child(text(TextRole::Control, tokens.text_muted, group.title));
+    if let Some(count) = group.count {
         header = header.child(text(
             TextRole::Control,
             tokens.text_muted,

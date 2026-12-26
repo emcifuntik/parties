@@ -95,23 +95,20 @@ impl ViewState {
     pub fn not_asked(&mut self, effects: &[Effect]) {
         self.attaching.not_asked(effects);
         for effect in effects {
-            let ask = match effect {
-                Effect::Request(ask) => ask,
-                Effect::AskKey { request, .. } => {
-                    if self.keys.request() == Some(*request) {
-                        self.end_key_request();
-                    }
-                    continue;
+            match effect {
+                Effect::Request(ask) => match ask.then {
+                    Then::Saved(save) => self.admin.saves.failed(ask.party, save),
+                    Then::Moved { number, .. } => self.moving.failed(number),
+                    _ => {}
+                },
+                // Nobody is on the way into a room for it.
+                Effect::JoinVoice(join) => self.room_presses.ended(join.number),
+                Effect::AskKey { request, .. } if self.keys.request() == Some(*request) => {
+                    self.end_key_request();
                 }
                 Effect::RemoveKey { key } => {
                     self.keys.removing.retain(|removing| removing != key);
-                    continue;
                 }
-                _ => continue,
-            };
-            match ask.then {
-                Then::Saved(save) => self.admin.saves.failed(ask.party, save),
-                Then::Moved { number, .. } => self.moving.failed(number),
                 _ => {}
             }
         }

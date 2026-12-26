@@ -861,7 +861,12 @@ own as the search has, would shorten the read itself.
 
 A client that knows other budgets than its server is the normal case. It learns
 them from the refusals ([08](08-client-design.md) section 2, "Requests the
-server puts off").
+server puts off"). A message takes ten files, so under the first budgets, which
+took five requests of the chat at once, some of the announcements and the
+message itself are refused once and made again (the same section, "Files" and
+"A message the user sends"). The budget names the time one request needs to
+come back, which is a second there and half a second now; the slow mode of a
+channel answers with the same status and names what is left of its own wait.
 
 ### Text
 

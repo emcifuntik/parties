@@ -57,7 +57,7 @@ impl Shared {
             PartyRequest::CreateJoinCode(request) => engine
                 .request(session, request.clone())
                 .await
-                .map(Answer::JoinCode),
+                .map(|made| Answer::JoinCode(made.into())),
             PartyRequest::RevokeJoinCode(request) => done!(request),
             PartyRequest::FetchServerStats(request) => {
                 engine.request(session, *request).await.map(Answer::Stats)

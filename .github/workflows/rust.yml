@@ -60,6 +60,8 @@ jobs:
       # rust-toolchain.toml selects the toolchain and its components.
       - run: rustup show
       - run: cargo fmt --all --check
+      # A workspace of its own.
+      - run: cargo fmt --check --manifest-path apps/parties-android/Cargo.toml
       - run: pwsh scripts/check-limits.ps1
 
   check:
@@ -80,7 +82,7 @@ jobs:
           # Windows and Linux. Linux therefore skips the client and what
           # drives it; the fuzz targets of the server have their own step.
           - os: ubuntu-latest
-            packages: --workspace --exclude parties-ui --exclude parties-desktop --exclude parties-e2e --exclude parties-setup --exclude parties-fuzz
+            packages: --workspace --exclude parties-ui --exclude parties-shell --exclude parties-phone --exclude parties-desktop --exclude parties-ios --exclude parties-e2e --exclude parties-setup --exclude parties-fuzz
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     permissions:
@@ -166,6 +168,80 @@ jobs:
       - name: What the tests found
         if: ${{ failure() && (steps.build.outcome == 'failure' || steps.test.outcome == 'failure' || steps.keystore.outcome == 'failure' || steps.fuzz.outcome == 'failure') }}
         run: python3 .github/scripts/annotate.py Test "$RUNNER_TEMP/$([ -f "$RUNNER_TEMP/test.log" ] && echo test.log || echo build.log)"
+
+  # The client for Android as it goes into a release: linted, built, packed and
+  # looked into. The package is not signed and goes nowhere, and no phone runs
+  # it. Its tests run in the job below.
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      # The one it is developed with (docs/architecture/20-android-client.md,
+      # section 7). When the image has another one, take that here and there.
+      NDK: "30.0.16248370"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      # Both are on the image, beside others.
+      - name: NDK and Java
+        run: |
+          if [ ! -d "$ANDROID_HOME/ndk/$NDK" ]; then
+            echo "::error title=NDK::The image has no NDK $NDK. It has: $(ls "$ANDROID_HOME/ndk" | xargs)"
+            exit 1
+          fi
+          if [ ! -d "${JAVA_HOME_21_X64:-}" ]; then
+            echo "::error title=Java::The image has no Java 21"
+            exit 1
+          fi
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+      - run: rustup show
+      - run: rustup target add aarch64-linux-android
+      - name: Clippy
+        id: clippy
+        run: pwsh apps/parties-android/build.ps1 -Lint 2>&1 | tee "$RUNNER_TEMP/android.log"
+      # Also when clippy found something: one run says all there is to fix.
+      - name: Library
+        if: ${{ !cancelled() }}
+        id: library
+        run: pwsh apps/parties-android/build.ps1 2>&1 | tee -a "$RUNNER_TEMP/android.log"
+      # Gradle by the version in the repository: the wrapper fetches it and
+      # compares its digest. It has parties-release make the licences first
+      # (host/app/licences.gradle).
+      - name: Package
+        id: package
+        if: ${{ !cancelled() && steps.library.outcome == 'success' }}
+        working-directory: apps/parties-android/host
+        run: |
+          {
+            ./gradlew --no-daemon --console=plain :app:assembleRelease
+            python3 ../check_apk.py app/build/outputs/apk/release/app-release-unsigned.apk
+          } 2>&1 | tee "$RUNNER_TEMP/package.log"
+      - name: What clippy and the build found
+        if: ${{ failure() && (steps.clippy.outcome == 'failure' || steps.library.outcome == 'failure') }}
+        run: python3 .github/scripts/annotate.py Android "$RUNNER_TEMP/android.log"
+      # From a log of its own: a warning of the build would hide what Gradle says.
+      - name: What packing found
+        if: ${{ failure() && steps.package.outcome == 'failure' }}
+        run: python3 .github/scripts/annotate.py Package "$RUNNER_TEMP/package.log"
+
+  # What of the client for Android needs no phone. It is a workspace of its own
+  # and compiles lurq and wgpu anew, for which the job for Windows has no time.
+  android-tests:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup show
+      - name: Test
+        id: test
+        run: cargo test --manifest-path apps/parties-android/Cargo.toml --locked --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/test.log"
+      - name: What the tests found
+        if: ${{ failure() && steps.test.outcome == 'failure' }}
+        run: python3 .github/scripts/annotate.py Android "$RUNNER_TEMP/test.log"
 
   # What client-packages.yml publishes a release with, tried against Depot
   # itself (docs/architecture/17-depot.md) in the local runtime of Cloudflare.

@@ -106,6 +106,7 @@ fn chat_of(words: &str) -> ShellState {
     message.text = words.to_owned();
     message.author = words.to_owned();
     message.reply_to = Some(ReplyReference {
+        message: None,
         author: words.to_owned(),
         avatar: message.avatar.clone(),
         excerpt: words.to_owned(),

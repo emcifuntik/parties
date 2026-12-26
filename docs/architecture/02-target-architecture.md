@@ -18,6 +18,7 @@
 Non-goals for the first Rust release: Android, a Linux desktop client, a web
 client, federation between servers. The design keeps the door open for each
 (see [09-feature-parity.md](09-feature-parity.md)).
+The Android client was asked for on 2026-12-23 and is planned in [20](20-android-client.md) (D-45).
 
 ## 2. Design principles
 
@@ -63,6 +64,8 @@ crates/
   parties-store/           client database and OS keystore
   parties-core/            client engine: sessions, state store, commands
   parties-ui/              views and view models
+  parties-shell/           what the shells of all clients share: cues and notifications, links from outside, names of files
+  parties-phone/           what the clients for phones share: engine, database and window's feed put together, and what follows them
   parties-l10n/            the texts at run time: the language in use, the formatting
   parties-l10n-build/      for build scripts: checks the Fluent files, makes a function per message
   parties-resources-build/ for build scripts: version and icon of a Windows executable
@@ -75,7 +78,8 @@ apps/
   parties-desktop/         Windows and macOS executable
   parties-setup/           Windows installer and uninstaller of the client
   parties-release/         release command: installer build, release key, update manifests, licence notices
-  parties-ios/             static library plus the Xcode host project
+  parties-ios/             the iOS executable, and the script that makes the bundle around it; no Xcode project
+  parties-android/         library for Android plus the Gradle host project; a workspace of its own (document 20, section 4)
   parties-serverd/         server executable (`parties-server`)
   partiesctl/              admin command-line client
   parties-load/            load test of the server; not shipped
@@ -92,20 +96,24 @@ xtask/                     packaging of the other products, iOS archive, schema 
 | `parties-identity` | ed25519-dalek, sha2, hkdf, hmac, pbkdf2, argon2, zeroize | Forbidden | Secrets are `Zeroize` types that do not implement `Debug`. Holds the handshake labels and proofs; depends on no workspace crate |
 | `parties-transport` | quinn, rustls, rcgen, tokio, `parties-proto`, `parties-identity` | Forbidden | The only crate of the product that names the QUIC library |
 | `parties-media` | `parties-proto` | Forbidden | Ports of `common/src/video_*`, `datagram_backlog.h` |
-| `parties-audio` | cpal, opus, DSP crates, `parties-proto` | Allowed where no dependency wraps the system (`system_capture/windows.rs`: WASAPI process loopback; `system_capture/macos.rs`: ScreenCaptureKit; on macOS real time for the worker and the permission for the microphone); denied elsewhere | Real-time rules in section 6. Holds the port of the voice mixer and of its jitter buffers, next to the decoders they drive, and the capture of the system's sound for a share |
+| `parties-audio` | cpal, on Android ndk and on iOS objc2 instead, opus, DSP crates, `parties-proto` | Allowed where no dependency wraps the system (`system_capture/windows.rs`: WASAPI process loopback; `system_capture/macos.rs`: ScreenCaptureKit; on macOS and iOS real time for the worker and the permission for the microphone; on iOS the voice-processing unit and the audio session, `device/ios/unit.rs`, `lanes.rs`, `av_session.rs`; on Android the buffer AAudio gives a callback, `device/aaudio_backend.rs`); denied elsewhere | Real-time rules in section 6. Holds the port of the voice mixer and of its jitter buffers, next to the decoders they drive, and the capture of the system's sound for a share |
 | `parties-amf`, `parties-nvcodec` | Vendor headers, loaded at run time | Allowed | Thin, complete, reusable outside Parties; each owns its handles through RAII types. Decision D-12 |
-| `parties-encdec` | `parties-proto`, the two wrappers, windows, objc2-*, software decoders | Allowed | Port of `encdec/`: same factory order, fallbacks and rate control |
+| `parties-encdec` | `parties-proto`, the two wrappers, windows, objc2-*, on Android ndk, software decoders | Allowed | Port of `encdec/`: same factory order, fallbacks and rate control |
 | `parties-video` | `parties-encdec`, wgpu, windows, objc2-* | Allowed | Capture and pipelines; see [08](08-client-design.md) |
 | `parties-store` | rusqlite, keyring | Forbidden | |
 | `parties-core` | all client crates except UI | Forbidden | Headless-capable |
 | `parties-ui` | `parties-core`, lurq; beside the core, what the core's own interface names: `parties-store`, `parties-identity`, `parties-proto`, `parties-perm`, `parties-transport` (the reasons of a refusal only), tokio, `image` (the codecs lurq draws pictures with, to cut and encode the user's own picture) | Forbidden | Decision D-04. Everything but lurq and `parties-perm` is behind the feature `live`: without it the crate is the window on fixture data |
-| `parties-l10n` | fluent-bundle, unic-langid | Forbidden | Shared by the window, the desktop shell and the installer. Decision D-40 |
+| `parties-shell` | `parties-ui` (`live`, without its window), `parties-core`; `parties-audio`, `parties-store`, `parties-identity`, `parties-proto`, `parties-l10n`, tokio | Forbidden | The rules every shell needs and no system: which cue and which notification a change in a party is, the check of a link from outside and its wait for the end of the first run, the name a file is saved under. Calls into a system stay in the applications. `parties-desktop` and `parties-phone` use it |
+| `parties-phone` | `parties-ui` (`live`, without its window), `parties-shell`, `parties-core`; `parties-store`, `parties-transport` (what the client says of itself in the handshake), `parties-l10n`, tokio | Forbidden | The start and the end of a client on a phone, and the tasks that follow it: the call and its notification, the other notifications, the screen, a secret on it, links, the clipboard, the time zone; and what both phones do with files: the question that is open, the names files get, the place of one that is saved. It knows no system: the application hands in the displays, the files, its version and how long the client may take to stop. `parties-android` and `parties-ios` use it. [18](18-ios-client.md) section 2 |
+| `parties-l10n` | fluent-bundle, unic-langid | Forbidden | Shared by the window, the shells and the installer. Decision D-40 |
 | `parties-l10n-build` | fluent-syntax | Forbidden | A build dependency only; reads `l10n/` |
 | `parties-resources-build` | None | Forbidden | A build dependency; a test of each program reads the executable back with it. [11](11-quality-and-release.md) section 5.5 |
 | `parties-update` | ed25519-dalek, sha2, flate2, semver; `ureq` behind the feature `https` | Forbidden | What a release is, shared by the client, its installer, the release command and Depot, the service the updates come from, which has a repository of its own ([17](17-depot.md)). Depends on no workspace crate. Decision D-17 |
 | `parties-crash` | crash-handler, ureq, rustls, serde_json, windows-sys, libc, mach2 | Allowed (the handler of a crash, the walk over the stack, what the system says of its modules) | What went wrong and what of it is sent. Used by `parties-video`, `parties-ui`, `parties-desktop` and `parties-serverd`; depends on no workspace crate and knows no window. Decision D-48, [11](11-quality-and-release.md) section 8 |
 | `parties-server` | transport, proto, perm, identity, media, rusqlite | Forbidden | |
 | `parties-testkit` | core, server, transport, media; quinn and rustls for the transport spike | Forbidden | Names the QUIC library next to `parties-transport` to choose the congestion controller and read the connection's statistics, until that crate exposes both (decision D-02) |
+| `parties-android` | core, audio, encdec, video, store, l10n, ui, phone; jni; lurq | Denied; allowed for the name `android_main`, by which the activity finds the library, and for the activity's reference, which comes as a pointer (`java.rs`) | Outside the workspace, with a lock file of its own: [20](20-android-client.md) section 4 |
+| `parties-ios` | `parties-ui`, `parties-phone`; on iOS core, audio, encdec, store, l10n too, and objc2 with Foundation and UserNotifications | Denied; allowed in the modules of `src/ios/` that call the system: the main thread and the windows (`uikit.rs`), what iOS tells the process (`notifications.rs`), the notifications of a party (`notice_center.rs`), the clipboard (`pasteboard.rs`), the directories (`directory.rs`), the screen (`screen.rs`), the cover of a secret (`curtain.rs`), the pickers of files (`pickers.rs`), photos through ImageIO (`image_io.rs`) | Its rules build and are tested on every system; the program there only says that it is for iOS. UIKit is asked through the runtime of Objective-C, because the bindings among our dependencies are winit's, for an older `objc2`. [18](18-ios-client.md) section 2 |
 | `parties-fuzz`, `parties-load` | what they test | Allowed, used in one module each (an allocator that counts; processor time and memory of a process) | Not shipped. [11](11-quality-and-release.md) sections 2.1 and 9.1 |
 
 ```mermaid
@@ -127,8 +135,14 @@ graph TD
     video[parties-video] --> core
     store[parties-store] --> core
     core --> ui[parties-ui]
-    ui --> desktop[parties-desktop]
+    ui --> shell[parties-shell]
+    shell --> desktop[parties-desktop]
+    shell --> phone[parties-phone]
+    phone --> android[parties-android]
+    ui --> desktop
     ui --> ios[parties-ios]
+    phone --> ios
+    ui --> android
     server --> serverd[parties-serverd]
     core --> ctl[partiesctl]
     core --> testkit[parties-testkit]
@@ -155,7 +169,7 @@ policy (see [11](11-quality-and-release.md)).
 | Logging | spdlog | `tracing` + `tracing-subscriber` | Structured fields, per-module levels |
 | Crash reports | sentry-native, sentry-cocoa | `parties-crash`: `crash-handler` for what is not a panic, `ureq` on the workspace's rustls to send | D-48. Not the `sentry` crate, whose reports are put together in many places, and no minidump, which holds the stack |
 | Profiling | Tracy | `tracing-tracy` (opt-in feature) | |
-| Audio devices | miniaudio | `cpal`; custom VoiceProcessingIO backend on Apple | D-16 |
+| Audio devices | miniaudio | `cpal`; custom VoiceProcessingIO backend on iOS; custom AAudio backend on Android | D-16, [18](18-ios-client.md), [20](20-android-client.md) |
 | Opus | libopus | libopus through `opus` | The one C dependency that stays for certain. The crate builds libopus 1.5 from bundled sources with CMake and a C compiler. Built with `cl.exe` on Windows, that build was found to fall back to a scratch buffer shared by all threads; with `clang-cl` (`CC=clang-cl`) it does not. `parties-audio` holds a process-wide lock around libopus so that it is right either way: see its `codec` module |
 | Noise suppression | RNNoise | DeepFilterNet3 (`parties_audio::deep_filter`): its model in the repository, run by `tract`, a network runtime in Rust; the signal part is ours | Decision D-47. `nnnoiseless`, the Rust port of RNNoise, stays for one thing: its opinion on whether a block is speech |
 | Echo cancellation | speexdsp | WebRTC audio processing on desktop, VoiceProcessingIO on Apple | D-16; D-32 proposes the port of it to Rust, `sonora`, which `parties-audio` uses |
@@ -260,9 +274,10 @@ comes. Details: [08-client-design.md](08-client-design.md).
 | Optional, cheap to add | `aarch64-pc-windows-msvc`, `x86_64-apple-darwin` |
 
 The toolchain is pinned in `rust-toolchain.toml` and bumped deliberately. The
-iOS app is an Xcode project that links the `parties-ios` static library; the
-Swift host owns only what must be native (app lifecycle, audio session,
-CallKit, push registration). See [08](08-client-design.md) section 7.
+iOS client is a Rust executable like the others: lurq starts UIKit from its
+`main` and owns the life cycle, and a script makes the bundle around it.
+There is no Swift and no Xcode project ([18](18-ios-client.md) section 2).
+See [08](08-client-design.md) section 7.
 
 ## 9. Foreign-code boundaries in the final state
 
@@ -274,7 +289,6 @@ CallKit, push registration). See [08](08-client-design.md) section 7.
 | GPU vendor SDKs | NVENC/NVDEC and AMF are C ABIs loaded at run time |
 | AV1 decoder assembly | `rav1d` is Rust, but release builds turn on the hand-written assembly it inherits from dav1d, which makes it about three times faster |
 | WebRTC audio processing (if chosen in D-16) | C++ library behind a Rust crate. Not a boundary as built: D-32 proposes a port of it to Rust, and the bindings to the C++ did not build on Windows |
-| iOS host shell | A small amount of Swift |
 
 Everything else, including all protocol, state, security and media-transport
 logic, is Rust.

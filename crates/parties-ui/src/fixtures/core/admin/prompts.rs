@@ -9,8 +9,8 @@ use super::{
 use crate::{
     commands::Command,
     model::{
-        AdminChannel, AuditCategory, CenterView, ChannelId, Confirm, ConfirmAction, CreateChannel,
-        Nickname, NicknameOf, Prompt, RenameChannel, RoleKind, ShellState, UserId, View,
+        AdminChannel, AuditCategory, ChannelId, Confirm, ConfirmAction, CreateChannel, Nickname,
+        NicknameOf, Prompt, RenameChannel, RoleKind, ShellState, UserId, View,
     },
     msg,
 };
@@ -164,8 +164,6 @@ impl AdminCore {
                 let at = state.voice_rooms.iter().position(|room| room.id == id)?;
                 if state.me.room.as_ref().is_some_and(|own| own.id == id) {
                     leave_room(state);
-                    state.center = CenterView::Chat;
-                    state.stream_view = None;
                 }
                 let stats = &mut state.party_admin.stats;
                 stats.voice_rooms = stats.voice_rooms.saturating_sub(1);
@@ -298,8 +296,6 @@ fn leave_party(state: &mut ShellState) {
         return;
     };
     leave_room(state);
-    state.stream_view = None;
-    state.center = CenterView::Chat;
     state.party_settings = None;
     state.switcher.parties.retain(|tab| tab.id != party);
     state.home.parties.retain(|card| card.id != party);

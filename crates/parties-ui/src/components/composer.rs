@@ -66,12 +66,13 @@ use super::{
     control::{Named, Said, control, filled},
     icon::{Icon, icon},
     icon_button,
+    mentions::{follow_caret, follow_mention, pick_mention},
     surface::{FILL, glass, surfaced},
     tokens,
 };
 use crate::{
     commands::Command,
-    model::{MentionPicker, MentionQuery, MentionRow, Pasted, Transfer},
+    model::{MentionPicker, MentionRow, Pasted, Transfer},
     msg,
     theme::{
         Animated, TextRole, Tokens,
@@ -113,68 +114,6 @@ pub(crate) struct Composer {
     focus_seen: AtomicU64,
     /// The chips of the attached files.
     upload_rows: UploadRows,
-}
-
-/// Tells the owner of the state which mention is being written at `caret`
-/// in `text`, when that is not what it holds already.
-fn follow_mention(model: &ShellModel, text: &str, caret: usize) {
-    let query = MentionQuery::at(text, caret);
-    let held = model.mention_now();
-    match (&query, &held) {
-        (None, None) => return,
-        (Some(query), Some(held)) => {
-            if *query == held.query {
-                return;
-            }
-            // What found nobody finds nobody when more is typed behind
-            // it, and a list that was closed stays closed for its
-            // mention: nothing to ask again.
-            if held.rows.is_empty()
-                && query.start == held.query.start
-                && query.text.starts_with(&held.query.text)
-            {
-                return;
-            }
-        }
-        _ => {}
-    }
-    model.dispatch(Command::SetMentionQuery(query));
-}
-
-/// Tells the owner of the state which mention is being written where the
-/// caret of `input` stands now: after a key was released, after a press in
-/// the text.
-fn follow_caret(model: &ShellModel, input: &TextInputController) {
-    // A field that is not on show, or in the middle of an input method's
-    // composition, says nothing about its caret.
-    let Ok(selection) = input.selection() else {
-        return;
-    };
-    let text = model.draft_signal().get_untracked();
-    // A selection is not a place a mention is written at.
-    let caret = if selection.anchor.is_some() {
-        usize::MAX
-    } else {
-        selection.caret
-    };
-    follow_mention(model, &text, caret);
-}
-
-/// Takes a row of the mention list, the chosen one or the one at `place`,
-/// and puts the caret behind the name.
-fn pick_mention(model: &ShellModel, input: &TextInputController, place: Option<usize>) {
-    let Some(picker) = model.mention_now() else {
-        return;
-    };
-    let Some(row) = picker.rows.get(place.unwrap_or(picker.selected)) else {
-        return;
-    };
-    let draft = model.draft_signal().get_untracked();
-    let (_, caret) = picker.query.complete(&draft, &row.name);
-    model.dispatch(Command::PickMention(place));
-    // The text is the new one by now. A field that is not on show, or in
-    // the middle of an input method's composition, keeps its caret.
-    let _ = input.select(caret, caret);
 }
 
 /// Attaches what `event` pastes when that is files or a picture. A text is

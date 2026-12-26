@@ -30,7 +30,7 @@ use super::{
 };
 use crate::{
     commands::Command,
-    model::{PartyIcon, PartyTab, Switcher, View},
+    model::{PartyTab, Switcher, View},
     msg,
     theme::{
         Animated, Enter, TextRole, Tokens,
@@ -162,15 +162,6 @@ fn brand(tokens: &Tokens, model: &ShellModel) -> Row {
                 .named(msg::control_next_light()),
         )
         .child(text(TextRole::Heading, tokens.text, crate::l10n::APP))
-}
-
-const fn party_icon(icon: PartyIcon) -> Icon {
-    match icon {
-        PartyIcon::Moon => Icon::PartyMoon,
-        PartyIcon::Film => Icon::PartyFilm,
-        PartyIcon::Shield => Icon::PartyShield,
-        PartyIcon::Server => Icon::PartyServer,
-    }
 }
 
 /// The most the name of the party in view takes of the switcher: a longer
@@ -305,7 +296,7 @@ fn party_item(
     connected: bool,
     in_view: bool,
 ) -> Button {
-    let glyph = party_icon(party.icon);
+    let glyph = Icon::of_party(party.icon);
     // The picture the party chose stands where its icon would.
     let mark = |size: f32, color: Color| -> Element {
         match &party.picture {

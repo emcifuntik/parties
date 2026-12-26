@@ -1,7 +1,7 @@
 //! Home: the user's parties and their state, the identity card, and the
 //! "Add a party" card.
 
-use super::{Avatar, PartyIcon, PartyId, Picture};
+use super::{Avatar, PartyIcon, PartyId, Picture, Secret};
 use crate::msg;
 
 /// What the Home view shows besides the user's own profile, which is
@@ -48,7 +48,8 @@ pub enum PartyLink {
         capacity: u32,
         latency_ms: u32,
     },
-    /// It does not answer. `last_seen` is ready to show: "3 days ago".
+    /// It does not answer. `last_seen` is ready to show: "3 days ago", or
+    /// [`Self::NEVER_SEEN`].
     Offline { last_seen: String },
     /// Something answers the server query at its address, with another
     /// key than the one the client has pinned for the party: whoever is
@@ -60,6 +61,10 @@ pub enum PartyLink {
 }
 
 impl PartyLink {
+    /// What stands for the time in [`Self::Offline`] of a party that never
+    /// answered on this device.
+    pub const NEVER_SEEN: &str = "never";
+
     /// The party answers right now.
     pub const fn is_online(&self) -> bool {
         matches!(self, Self::Connected { .. } | Self::Reachable { .. })
@@ -67,6 +72,24 @@ impl PartyLink {
 
     pub const fn is_connected(&self) -> bool {
         matches!(self, Self::Connected { .. })
+    }
+
+    /// Who is there, of a party that answers: "12 of 64 online". It may keep
+    /// its numbers to its members, and it may have no limit.
+    pub fn attendance(&self) -> Option<String> {
+        match self {
+            Self::Connected {
+                online, capacity, ..
+            } => Some(msg::home_members_online(online, capacity)),
+            Self::Reachable {
+                online, capacity, ..
+            } => Some(match (online, capacity) {
+                (Some(online), 0) => msg::home_online_count(online),
+                (Some(online), capacity) => msg::home_members_online(online, capacity),
+                (None, _) => msg::home_party_online().to_owned(),
+            }),
+            Self::Offline { .. } | Self::OtherServer | Self::Reconnecting { .. } => None,
+        }
     }
 }
 
@@ -115,7 +138,7 @@ impl KeyStorage {
 pub struct JoinDialog {
     /// The text in the one field of the dialog: a join code, or the
     /// `parties://` link that is another spelling of one.
-    pub code: String,
+    pub code: Secret<String>,
     /// What that text holds, read from the text alone: shown before
     /// anything is sent anywhere.
     pub holds: JoinHolds,
@@ -217,6 +240,18 @@ pub enum TrustKind {
     },
 }
 
+impl TrustKind {
+    /// The key the user is asked about, as the question shows it: what
+    /// "Trust" must name. `None` where nothing can be trusted.
+    pub fn asks_about(&self) -> Option<&str> {
+        match self {
+            Self::FirstContact { fingerprint, .. } => Some(fingerprint),
+            Self::NewKeyInCode { named, .. } => Some(named),
+            Self::KeyChanged { .. } => None,
+        }
+    }
+}
+
 /// What the party the join dialog names answered, when it was asked how it
 /// is. A name and a count are shown only from an answer a key the client
 /// trusts signed: the pin of a saved party. A join code names its key by a
@@ -234,6 +269,8 @@ pub enum JoinServer {
     NotAsked,
     /// The party is being asked.
     Looking,
+    /// "Join" was pressed, and the client connects to the party.
+    Joining,
     /// Somebody answers at the address of the code, and nobody vouches
     /// for what the answer says: nothing of it is shown.
     Answers,

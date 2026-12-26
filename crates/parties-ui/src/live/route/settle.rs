@@ -4,10 +4,9 @@
 use core::time::Duration;
 
 use parties_core::{
-    CameraPreviewState, ConnectionState, DisconnectReason, KeyChange, NamedKey, RequestError,
-    VideoError,
+    CameraPreviewState, ConnectionState, DisconnectReason, RequestError, VideoError,
 };
-use parties_identity::{JoinLink, KeyHash};
+use parties_identity::JoinLink;
 use parties_perm::Permissions;
 use parties_proto::v2;
 
@@ -16,14 +15,14 @@ use super::super::lists::lifetime_label;
 use super::super::project::role_color;
 use super::super::source::{PartyData, SessionSource, Sources};
 use super::super::text;
-use super::super::view::{JoinLine, PartyPages, ViewState};
+use super::super::view::{PartyPages, ViewState};
 use super::share_behind::tell_shares_behind;
 use super::signed_in::signed_in;
-use super::{chat, devices, lookup, show_party, stream_on_show, video};
+use super::{card, chat, devices, join, lookup, show_party, stream_on_show, trust, video};
 use crate::l10n::sentences;
 use crate::model::{
-    CheckedPhrase, CodeEnds, JoinDialog, JoinHolds, JoinServer, KeyDialog, NewJoinCode, Onboarding,
-    PartyId, Role, RoleId, RoleKind, TrustDialog, TrustKind, View,
+    CodeEnds, KeyDialog, NewJoinCode, Onboarding, PartyId, Role, RoleId, RoleKind, TrustDialog,
+    TrustKind, View,
 };
 use crate::msg;
 
@@ -63,8 +62,8 @@ fn new_code(
     let ends = text::date_time(expires_ms);
     Some(NewJoinCode {
         id: pages.handles.of(record.id),
-        code: whole.to_code().as_str().to_owned(),
-        link: whole.to_uri().as_str().to_owned(),
+        code: whole.to_code().as_str().to_owned().into(),
+        link: whole.to_uri().as_str().to_owned().into(),
         role: RoleId(
             record
                 .role_ids
@@ -154,175 +153,6 @@ fn keep_rows(view: &mut ViewState, party: u64, rows: Rows) {
     pages.name_rows();
 }
 
-/// The dialog of a party whose key is not the one the client trusts.
-fn key_changed(name: String, address: String, change: &KeyChange) -> TrustDialog {
-    TrustDialog {
-        party_name: name,
-        address,
-        kind: TrustKind::KeyChanged {
-            // A pin on record is a whole key, and has its words. The key
-            // of a join code is known by its hash and has none here: that
-            // case is told in the join dialog, without this one.
-            known: change
-                .pinned_words()
-                .map(|words| words.to_string())
-                .unwrap_or_default(),
-            trusted_since: change
-                .pinned_at
-                .map(|pinned| text::date(pinned.unix_millis()))
-                .unwrap_or_default(),
-            presented: change.presented_words().to_string(),
-        },
-    }
-}
-
-/// The join dialog as it is; one for nothing when it is gone.
-fn join_dialog(view: &mut ViewState, sources: &Sources) -> JoinDialog {
-    view.join.take().unwrap_or_else(|| JoinDialog {
-        code: String::new(),
-        holds: JoinHolds::Nothing,
-        server: JoinServer::Unknown,
-        name: sources.client.settings.account.display_name.clone(),
-        error: None,
-    })
-}
-
-/// The window enters a party that has just connected.
-fn enter(view: &mut ViewState, party: Option<u64>) {
-    view.join = None;
-    view.trust = None;
-    if let Some(party) = party {
-        view.connecting.remove(&party);
-        view.unreachable.remove(&party);
-        show_party(view, party);
-    }
-}
-
-/// What the join dialog says when the server at the address of a join code
-/// presents another key than the code names. Nothing was sent to it.
-pub fn other_key() -> &'static str {
-    msg::join_other_key()
-}
-
-/// What the join dialog says when a server asks the user to trust a key,
-/// which a join code never leaves open.
-fn no_key_to_check() -> &'static str {
-    msg::join_no_key_to_check()
-}
-
-/// A connect of the join dialog ended.
-fn joined(view: &mut ViewState, sources: &Sources, result: Connected) -> Vec<Effect> {
-    if !core::mem::take(&mut view.joining) {
-        // The user closed the dialog while the connect was under way: no
-        // dialog opens for it, and the window does not jump into a party.
-        // A key that waits for an answer is turned down.
-        return match result {
-            Connected::TrustNeeded { .. } => vec![Effect::AnswerTrust {
-                accept: false,
-                remember: false,
-            }],
-            _ => Vec::new(),
-        };
-    }
-    // Why the attempt failed, when it did: the line is the dialog's again.
-    let failed = |view: &mut ViewState, text: String| {
-        let mut dialog = join_dialog(view, sources);
-        dialog.server = JoinServer::Unknown;
-        // The line was the connect's, and it is gone: the party is asked
-        // about anew.
-        view.join_line = None;
-        view.join_asks = view.join_asks.wrapping_add(1);
-        dialog.error = Some(text);
-        view.trust = None;
-        view.join = Some(dialog);
-    };
-    match result {
-        Connected::Session { party } => enter(view, party),
-        // A join code names the key the server must present, so nobody is
-        // asked to trust one: the engine has no such question for a code.
-        // Should one come all the same, the key is turned down.
-        Connected::TrustNeeded { .. } => {
-            failed(view, no_key_to_check().to_owned());
-            return vec![Effect::AnswerTrust {
-                accept: false,
-                remember: false,
-            }];
-        }
-        // The key of the code is not the key of whoever answers at its
-        // address: the user is told that it is the key, and that nothing
-        // was sent. No dialog offers to trust the other key.
-        Connected::KeyChanged(change) if change.came_with_the_code() => {
-            failed(view, other_key().to_owned());
-        }
-        // The party is one of the list, the code names the key the client
-        // has pinned for it, and the server presents another: the key of
-        // a saved party changed.
-        Connected::KeyChanged(change) => {
-            let dialog = join_dialog(view, sources);
-            let address = match &dialog.holds {
-                JoinHolds::Party { address, .. } => address.clone(),
-                _ => String::new(),
-            };
-            view.trust = Some(key_changed(address.clone(), address, &change));
-        }
-        // The code names another key than the one this device trusts for
-        // the party at its address. Nothing was sent. The user is shown
-        // both and may trust the code's key; the join dialog stays under
-        // the question, to go on with.
-        Connected::CodeNamesNewKey { known, named } => {
-            let dialog = join_dialog(view, sources);
-            let address = match &dialog.holds {
-                JoinHolds::Party { address, .. } => address.clone(),
-                _ => String::new(),
-            };
-            let party_name = sources
-                .client
-                .parties
-                .iter()
-                .find(|party| party.address == address)
-                .map_or_else(|| address.clone(), |party| party.name.clone());
-            view.trust = Some(TrustDialog {
-                party_name,
-                address,
-                kind: TrustKind::NewKeyInCode {
-                    known: known.words().to_string(),
-                    named: match named {
-                        NamedKey::Key(key) => KeyHash::of(&key).to_string(),
-                        NamedKey::Hash(hash) => hash.to_string(),
-                    },
-                },
-            });
-            view.join = Some(dialog);
-        }
-        Connected::JoinRequired { name, .. } => {
-            let mut dialog = join_dialog(view, sources);
-            let admits = matches!(dialog.holds, JoinHolds::Party { admits: true, .. });
-            dialog.server = JoinServer::Found {
-                name,
-                // The party did not say how many are there.
-                online: None,
-                needs_code: !admits,
-            };
-            // The party said so itself, signed in the handshake: it is not
-            // asked about again while the code stays.
-            view.join_line = Some(JoinLine {
-                address: dialog.code.trim().to_owned(),
-                from_connect: true,
-            });
-            dialog.error = Some(if admits {
-                // A wrong, a used and an expired code are one refusal.
-                msg::join_code_spent().to_owned()
-            } else {
-                msg::join_code_does_not_admit().to_owned()
-            });
-            view.trust = None;
-            view.join = Some(dialog);
-        }
-        Connected::Failed(text) => failed(view, text),
-    }
-    Vec::new()
-}
-
 /// A connect to a party of the list ended.
 fn connected(view: &mut ViewState, sources: &Sources, party: u64, result: Connected, now_ms: i64) {
     view.connecting.remove(&party);
@@ -361,7 +191,7 @@ fn connected(view: &mut ViewState, sources: &Sources, party: u64, result: Connec
         }
         Connected::KeyChanged(change) => {
             view.unreachable.insert(party);
-            view.trust = Some(key_changed(name, address, &change));
+            view.trust = Some(trust::key_changed(name, address, &change));
         }
         // A party of the list is connected without a code: there is no
         // code to name another key. Should it come all the same, it is a
@@ -394,7 +224,11 @@ pub fn settle(
             connected(view, sources, party, result, now_ms);
             Vec::new()
         }
-        Outcome::Join { result } => joined(view, sources, result),
+        Outcome::Join { number, result } => join::joined(view, sources, number, result),
+        Outcome::TrustTooLate => {
+            view.failed(msg::trust_too_late(), now_ms);
+            Vec::new()
+        }
         Outcome::Request {
             party,
             failed,
@@ -434,8 +268,8 @@ pub fn settle(
             }
             Vec::new()
         }
-        Outcome::VoiceRefused { failed, error } => {
-            view.failed(text::refused(&failed, &error), now_ms);
+        Outcome::JoinVoice(_) | Outcome::VoiceRefused { .. } => {
+            super::rooms::settle(view, outcome, now_ms);
             Vec::new()
         }
         Outcome::IdentityCreated { words } => {
@@ -468,24 +302,11 @@ pub fn settle(
             Vec::new()
         }
         Outcome::IdentityFailed(text) => {
-            match &mut view.onboarding {
-                Some(Onboarding::Restore(restore)) => restore.error = Some(text),
-                _ => view.failed(text, now_ms),
-            }
+            super::first_run::failed(view, text, now_ms);
             Vec::new()
         }
         Outcome::PhraseChecked { words, read } => {
-            if let Some(Onboarding::Restore(restore)) = &mut view.onboarding {
-                match read {
-                    // The step shows the key and asks; a phrase edited in
-                    // the meantime is not the one that was read, and
-                    // `found` says nothing for it.
-                    Ok(fingerprint) => {
-                        restore.checked = Some(CheckedPhrase { words, fingerprint });
-                    }
-                    Err(text) => restore.error = Some(text),
-                }
-            }
+            super::first_run::phrase_checked(view, words, read);
             Vec::new()
         }
         Outcome::IdentityRemoved(Ok(())) => {
@@ -706,6 +527,7 @@ pub fn sessions_changed(
     now_ms: i64,
 ) -> Vec<Effect> {
     let mut effects = signed_in(before, after);
+    card::forget_gone_member(view, after);
     tell_shares_behind(view, before, after, now_ms);
     for session in &after.sessions {
         let ConnectionState::Disconnected(reason) = &session.data.connection else {

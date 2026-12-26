@@ -1,8 +1,9 @@
 //! The software bill of materials of one program: CycloneDX 1.6, in JSON.
 //!
 //! It lists every crate that is linked in, the project's own included, the
-//! works inside of them ([`super::known::WORKS`]), the standard library, and
-//! which of them needs which. It carries no serial number and no time,
+//! works inside of them ([`super::known::WORKS`]), the standard library, what
+//! is beside the crates in the package for Android, and which of them needs
+//! which. It carries no serial number and no time,
 //! which the format leaves open: the same sources give the same bytes.
 
 use std::collections::BTreeMap;
@@ -12,6 +13,7 @@ use serde_json::{Value, json};
 use super::Program;
 use super::collect::{Kind, Part};
 use super::graph::{Crate, Id, Linked};
+use super::java;
 use crate::ReleaseError;
 
 /// The version of the format.
@@ -46,6 +48,7 @@ pub fn write(
             components.push(component(one, &reference(one), licence));
         }
     }
+    let mut of_the_program = Vec::new();
     for part in parts {
         let made = match &part.kind {
             Kind::Crate(id) => {
@@ -56,19 +59,33 @@ pub fn write(
                 let owner = reference(&linked.crates[inside]);
                 let name = format!("{owner}#{}", slug(&part.name));
                 depends.entry(owner).or_default().push(name.clone());
-                other(part, &name, purl.as_deref())
+                let version = part.version.as_ref();
+                let purl = purl
+                    .zip(version)
+                    .map(|(purl, version)| format!("{purl}@{version}"));
+                other(part, &name, purl)
             }
             Kind::Std => {
                 let name = "rust-std".to_owned();
-                depends
-                    .entry(reference(&linked.crates[&root]))
-                    .or_default()
-                    .push(name.clone());
+                of_the_program.push(name.clone());
+                other(part, &name, None)
+            }
+            Kind::Beside { purl } => {
+                let name = purl.clone().unwrap_or_else(|| slug(&part.name));
+                of_the_program.push(name.clone());
+                other(part, &name, purl.clone())
+            }
+            Kind::JavaWork { inside } => {
+                let owner = java::purl(inside);
+                let name = format!("{owner}#{}", slug(&part.name));
+                depends.entry(owner).or_default().push(name.clone());
                 other(part, &name, None)
             }
         };
         components.push(made);
     }
+    let program_needs = depends.entry(reference(&linked.crates[&root]));
+    program_needs.or_default().extend(of_the_program);
     components.sort_by_cached_key(|one| one["bom-ref"].to_string());
 
     let dependencies: Vec<_> = components
@@ -171,7 +188,7 @@ fn component(one: &Crate, name: &str, licence: &str) -> Value {
     made
 }
 
-fn other(part: &Part, name: &str, purl: Option<&str>) -> Value {
+fn other(part: &Part, name: &str, purl: Option<String>) -> Value {
     let mut made = json!({
         "type": "library",
         "bom-ref": name,
@@ -180,9 +197,9 @@ fn other(part: &Part, name: &str, purl: Option<&str>) -> Value {
     });
     if let Some(version) = &part.version {
         made["version"] = json!(version);
-        if let Some(purl) = purl {
-            made["purl"] = json!(format!("{purl}@{version}"));
-        }
+    }
+    if let Some(purl) = purl {
+        made["purl"] = json!(purl);
     }
     if let Some(url) = &part.url {
         made["externalReferences"] = json!([{ "type": "website", "url": url }]);

@@ -5,6 +5,11 @@
 .DESCRIPTION
   Tests are not part of it. The full suite runs on GitHub after a push; here only the tests a change adds or
   changes are run, and only when they are named with -Test.
+
+  parties-android is a workspace of its own and is linted for Android, which needs ANDROID_NDK_HOME. Without it
+  that step is skipped, and the summary says so. The step also runs for parties-audio, parties-encdec, parties-phone,
+  parties-store and parties-ui: what they have for Android alone is compiled nowhere else. parties-encdec is linted for
+  Android too, with its tests. Of the other four it finds what does not compile and no lint, for they are dependencies there.
 .PARAMETER Package
   The packages to check. Without it: those with changes since -Since.
 .PARAMETER Since
@@ -24,6 +29,8 @@ if (-not $Package) {
   $Package = @($changed | Where-Object { $_ -match '^(crates|apps)/([^/]+)/' } | ForEach-Object { ($_ -split '/')[1] } | Sort-Object -Unique)
 }
 $summary = @()
+$android = 'parties-android'
+$withAndroidCode = $android, 'parties-audio', 'parties-encdec', 'parties-phone', 'parties-store', 'parties-ui'
 
 function Invoke-Step([string]$Name, [scriptblock]$Body) {
   Write-Host "== $Name"
@@ -45,8 +52,20 @@ if ($Package) {
     }
     $global:LASTEXITCODE = $bad
   }
-  $chosen = @($Package | ForEach-Object { '-p', $_ })
-  Invoke-Step "clippy: $names" { cargo clippy --locked --all-targets @chosen -- -D warnings }
+  $members = @($Package | Where-Object { $_ -ne $android })
+  if ($members) {
+    $chosen = @($members | ForEach-Object { '-p', $_ })
+    Invoke-Step "clippy: $($members -join ', ')" { cargo clippy --locked --all-targets @chosen -- -D warnings }
+  }
+  if ($Package | Where-Object { $_ -in $withAndroidCode }) {
+    $step = "clippy: $android for aarch64-linux-android"
+    if ($env:ANDROID_NDK_HOME) {
+      # A process of its own: what it sets for the NDK must not reach the steps after it.
+      Invoke-Step $step { pwsh -NoProfile -File "$root/apps/$android/build.ps1" -Lint }
+    } else {
+      $summary += "skipped ${step}: ANDROID_NDK_HOME is not set"
+    }
+  }
 } else {
   $summary += 'skipped fmt, clippy: no package changed'
 }

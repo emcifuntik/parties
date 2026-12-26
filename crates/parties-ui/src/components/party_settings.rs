@@ -28,10 +28,7 @@ use super::{
 };
 use crate::{
     commands::{AdminCommand, Command},
-    model::{
-        ListField, PartyAdmin, PartyHeader, PartyIcon, PartySettingsPage, PartyStats, Role,
-        RoleColor,
-    },
+    model::{ListField, PartyAdmin, PartyHeader, PartySettingsPage, PartyStats, Role, RoleColor},
     msg,
     theme::{
         Animated, Enter, Exit, Surface, TextRole, Tokens,
@@ -371,15 +368,6 @@ impl Component for PartySettings {
     }
 }
 
-pub(crate) const fn party_icon(icon: PartyIcon) -> Icon {
-    match icon {
-        PartyIcon::Moon => Icon::PartyMoon,
-        PartyIcon::Film => Icon::PartyFilm,
-        PartyIcon::Shield => Icon::PartyShield,
-        PartyIcon::Server => Icon::PartyServer,
-    }
-}
-
 const fn page_icon(page: PartySettingsPage) -> Icon {
     match page {
         PartySettingsPage::Overview => Icon::Overview,
@@ -422,7 +410,7 @@ fn navigation(
                         Some(picture) => {
                             party_picture(picture, 36.0, tokens.tile_party.radius).into()
                         }
-                        None => Element::from(icon(party_icon(party.icon), 18.0, tokens.text)),
+                        None => Element::from(icon(Icon::of_party(party.icon), 18.0, tokens.text)),
                     }),
                 )
                 .child(

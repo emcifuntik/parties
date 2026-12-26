@@ -7,7 +7,8 @@ use super::super::effect::{KeyAsk, KeyOutcome, Outcome};
 use super::super::testing::{NOW, asks, came, one_party, sources};
 use super::*;
 use crate::model::{
-    HardwareKeyName, KeyFault, KeyLinkState, KeyProblem, KeyWait, PartyLinkLine, ToastKind,
+    HardwareKeyName, KeyFault, KeyLinkState, KeyProblem, KeyWait, PartyLinkLine, RestoreMethod,
+    ToastKind,
 };
 
 fn go(view: &mut ViewState, sources: &Sources, command: Command) -> Vec<Effect> {
@@ -73,13 +74,8 @@ fn the_first_run_asks_the_system_for_a_passkey_or_a_hardware_key() {
         // 6.7 and 7.2).
         let words: Vec<String> = (0..12).map(|n| format!("word{n}")).collect();
         let passkey = kind == KeyKind::Passkey;
-        came(
-            &mut view,
-            &sources,
-            KeyOutcome::Created {
-                words: passkey.then(|| words.clone()),
-            },
-        );
+        let given = passkey.then(|| words.clone().into());
+        came(&mut view, &sources, KeyOutcome::Created { words: given });
         assert_eq!(view.key_dialog, None);
         assert_eq!(view.display_name, "Mila");
         assert!(view.toasts.is_empty());
@@ -87,7 +83,7 @@ fn the_first_run_asks_the_system_for_a_passkey_or_a_hardware_key() {
             assert_eq!(
                 view.onboarding,
                 Some(Onboarding::Backup(crate::model::BackupPhrase {
-                    words,
+                    words: words.into(),
                     written: false,
                     in_passkey: true,
                 }))
@@ -128,7 +124,7 @@ fn the_recovery_phrase_of_a_key_in_a_passkey_is_shown_only_after_the_passkey_ans
     );
     // One request at a time.
     assert!(go(&mut view, &sources, Command::ShowRecoveryPhrase).is_empty());
-    let words: Vec<String> = (0..12).map(|n| format!("word{n}")).collect();
+    let words = crate::model::Secret::new((0..12).map(|n| format!("word{n}")).collect::<Vec<_>>());
     came(&mut view, &sources, KeyOutcome::Words(words.clone()));
     assert_eq!(view.key_dialog, Some(KeyDialog::RecoveryPhrase(words)));
 
@@ -426,7 +422,7 @@ fn an_identity_comes_back_from_its_passkey_or_its_hardware_key() {
 fn a_passkey_identity_is_unlocked_by_its_passkey_or_its_phrase() {
     let sources = one_party();
     let mut view = ViewState::new(true, "Mila");
-    view.onboarding = Some(Onboarding::Restore(RestoreIdentity::locked(
+    view.onboarding = Some(Onboarding::Restore(crate::model::RestoreIdentity::locked(
         "71:08:BB:6E:20:91:4F:3A".to_owned(),
         KeyKind::Passkey,
     )));
@@ -464,11 +460,11 @@ fn a_passkey_identity_is_unlocked_by_its_passkey_or_its_phrase() {
         panic!("the step is open");
     };
     assert_eq!(restore.method, RestoreMethod::Phrase);
-    restore.phrase = "a b c d e f g h i j k l".to_owned();
+    restore.phrase = "a b c d e f g h i j k l".to_owned().into();
     assert_eq!(
         go(&mut view, &sources, Command::RestoreIdentity),
         [Effect::RestoreSecret {
-            phrase: "a b c d e f g h i j k l".to_owned()
+            phrase: "a b c d e f g h i j k l".to_owned().into()
         }]
     );
 
@@ -501,7 +497,7 @@ fn a_passkey_identity_is_unlocked_by_its_passkey_or_its_phrase() {
 fn a_hardware_key_identity_is_unlocked_by_its_hardware_key_only() {
     let sources = one_party();
     let mut view = ViewState::new(true, "Mila");
-    view.onboarding = Some(Onboarding::Restore(RestoreIdentity::locked(
+    view.onboarding = Some(Onboarding::Restore(crate::model::RestoreIdentity::locked(
         "71:08:BB:6E:20:91:4F:3A".to_owned(),
         KeyKind::HardwareKey,
     )));
@@ -703,7 +699,7 @@ fn a_key_is_added_only_to_an_identity_in_use() {
     // An identity whose key is still to be brought back.
     let sources = one_party();
     let mut view = ViewState::new(true, "Mila");
-    view.onboarding = Some(Onboarding::Restore(RestoreIdentity::locked(
+    view.onboarding = Some(Onboarding::Restore(crate::model::RestoreIdentity::locked(
         "71:08".to_owned(),
         KeyKind::HardwareKey,
     )));

@@ -15,7 +15,7 @@ pub(super) fn copy(text: impl Into<String>, said: &str) -> Vec<Effect> {
         return Vec::new();
     }
     vec![Effect::Copy {
-        text,
+        text: text.into(),
         said: said.to_owned(),
     }]
 }
@@ -103,7 +103,7 @@ mod tests {
         assert_eq!(
             effects(Command::CopyLink("https://example.org".to_owned())),
             [Effect::Copy {
-                text: "https://example.org".to_owned(),
+                text: "https://example.org".to_owned().into(),
                 said: "Link copied".to_owned(),
             }]
         );

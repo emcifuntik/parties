@@ -12,7 +12,7 @@
 //! | Thing | Wanted | Brought there by |
 //! |---|---|---|
 //! | Whether anything runs | A session has a voice, the input meter is on, the microphone is tested, or the test sound plays | Starting or parking the worker; opening or closing the streams |
-//! | The devices | The user's choice, the system's default, or what is left when a device goes away | `DeviceManager` of `parties-audio`, polled every second |
+//! | The devices | The user's choice, the system's default, or what is left when a device goes away | `DeviceManager` of `parties-audio`, polled every second, and at once when the system said something |
 //! | The worker's settings | Mute, deafen, gate, suppression, echo cancellation, automatic gain, volumes, the microphone's track | Its command queue; a command the queue has no room for is told again in the next round |
 //! | The sources of the mixes | The voices of the room, and the sound of the streams the session watches, each at the volume the user set | The same queue: a source whose track is no longer routed is removed, one a round |
 //! | The tests of the settings page | The microphone test on or off; a test sound that was asked for and not played yet | The same queue. The sound is told once the output device runs, and the devices stay open until it has ended |
@@ -29,10 +29,9 @@ use std::time::Instant;
 
 use parties_audio::codec::ChannelLayout;
 use parties_audio::constants::volume_position_to_gain;
-use parties_audio::device::manager::{DeviceManager, DeviceNotice, Switch};
+use parties_audio::device::manager::{DeviceManager, DeviceNotice};
 use parties_audio::device::{
-    AudioBackend, DEVICE_POLL_INTERVAL_MS, DeviceChoice, DeviceError, DeviceEvent, DeviceInfo,
-    DeviceList, Direction,
+    AudioBackend, DEVICE_POLL_INTERVAL_MS, DeviceChoice, DeviceInfo, DeviceList, Direction,
 };
 use parties_audio::playback::MixKind;
 use parties_audio::ring::{QueueConsumer, QueueProducer};
@@ -51,6 +50,9 @@ use crate::limits::{
     AUDIO_TICK, LEVEL_INTERVAL, MAX_LISTED_DEVICES, SYNTHETIC_AUDIO_TICK, TEST_SOUND,
     TEST_SOUND_TAIL,
 };
+use opening::{direction_of, open_with};
+
+mod opening;
 
 /// The audio worker: not made yet, made and without a thread, or running.
 #[derive(Default)]
@@ -117,9 +119,9 @@ struct Dir {
 }
 
 impl Dir {
-    /// Only the word of the user is missing.
-    fn waits_for_the_user(&self) -> bool {
-        matches!(&self.problem, Some(DeviceProblem::Unavailable(error)) if error.is_permission())
+    /// What keeps the device from opening can go at any moment.
+    fn waits(&self) -> bool {
+        matches!(&self.problem, Some(DeviceProblem::Unavailable(error)) if error.may_pass())
     }
 }
 
@@ -175,55 +177,6 @@ struct Control {
     /// output only.
     microphone: bool,
     losses: LossLog,
-}
-
-/// How a switch of device ended: the end of the new stream, and the error
-/// when the device asked for did not open.
-fn outcome<E>(switch: Switch<E>) -> (Option<E>, Option<DeviceError>) {
-    match switch {
-        Switch::Unchanged => (None, None),
-        Switch::Switched(end) => (Some(end), None),
-        Switch::Restored { error, end } => (Some(end), Some(error)),
-        Switch::Rejected(error) | Switch::Failed { error, .. } => (None, Some(error)),
-    }
-}
-
-/// Opens a direction on `choice`, the device called `name`, and on the
-/// default device when that does not open. Returns the end of the stream
-/// and what went wrong.
-fn open_with<E>(
-    choice: &DeviceChoice,
-    name: String,
-    mut switch: impl FnMut(DeviceChoice) -> Switch<E>,
-) -> (Option<E>, Option<DeviceProblem>) {
-    let (end, error) = outcome(switch(choice.clone()));
-    if end.is_some() {
-        return (end, None);
-    }
-    if *choice == DeviceChoice::Default {
-        return (None, error.map(DeviceProblem::Unavailable));
-    }
-    match outcome(switch(DeviceChoice::Default)) {
-        (Some(end), _) => (
-            Some(end),
-            Some(DeviceProblem::FellBack {
-                wanted: name,
-                error,
-            }),
-        ),
-        (None, fallback_error) => (
-            None,
-            fallback_error.or(error).map(DeviceProblem::Unavailable),
-        ),
-    }
-}
-
-const fn direction_of(event: &DeviceEvent) -> Direction {
-    match event {
-        DeviceEvent::Added { direction, .. }
-        | DeviceEvent::Removed { direction, .. }
-        | DeviceEvent::DefaultChanged { direction, .. } => *direction,
-    }
 }
 
 impl Control {
@@ -859,10 +812,10 @@ impl Control {
         });
         // A ring the worker did not get is opened again in the next round.
         dir.applied = told.then_some(wish.clone());
-        // A microphone that waits for the word of the user is tried every
-        // second, and is one line in the log.
+        // A device that waits, for the word of the user or the end of a
+        // phone call, is tried every second, and is one line in the log.
         let dir = self.dir(direction);
-        if !(dir.waits_for_the_user() && dir.problem == before) {
+        if !(dir.waits() && dir.problem == before) {
             self.log_opened(direction, &wish, sample_rate);
         }
         self.publish(direction);
@@ -969,8 +922,8 @@ impl Control {
             }
         }
         for direction in [Direction::Capture, Direction::Playback] {
-            // The user may have let the program hear the microphone since.
-            if touched[direction as usize] || self.dir(direction).waits_for_the_user() {
+            // What the device waited for may have come since.
+            if touched[direction as usize] || self.dir(direction).waits() {
                 self.revisit(direction);
             }
         }
@@ -1047,11 +1000,14 @@ impl Control {
             self.log_losses(now, false);
         }
 
-        if now.saturating_duration_since(self.polled_at)
-            >= Duration::from_millis(DEVICE_POLL_INTERVAL_MS)
-        {
-            self.polled_at = now;
+        let due = now.saturating_duration_since(self.polled_at)
+            >= Duration::from_millis(DEVICE_POLL_INTERVAL_MS);
+        if due || self.manager.has_news() {
             self.poll();
+        }
+        // Only after a whole second: a worker needs time for its steps.
+        if due {
+            self.polled_at = now;
             self.check_worker();
         }
     }

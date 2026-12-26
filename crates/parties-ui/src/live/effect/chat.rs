@@ -70,8 +70,9 @@ pub enum ChatCall {
     Pinned,
     /// Search the channel for these words.
     Search(String),
-    /// Ask the shell for files to add to the message being written.
-    Attach,
+    /// Ask the shell for files to add to the message being written, which
+    /// takes `room` more.
+    Attach { room: usize },
     /// Add files the user chose or pasted to the message being written;
     /// `room` is how many more the message takes. `number` is their row in
     /// [`ViewState::attaching`](crate::live::view::ViewState::attaching).
@@ -171,9 +172,15 @@ pub enum ChatDone {
     },
     /// A message was pinned, or its pin removed.
     PinSet { pinned: bool },
+    /// The user chose files for the message being written, and the shell is
+    /// getting them. [`Self::FilesHere`] follows, whatever becomes of them.
+    FilesChosen,
     /// The files the user chose in the dialog of the shell; none when they
     /// closed it.
     Chosen(Vec<PathBuf>),
+    /// Nothing the user chose is on its way any more: what came was
+    /// [`Self::Chosen`].
+    FilesHere,
     /// A row of what is being attached came to its end.
     Attached(Attached),
     /// An attachment could not be fetched: the transfer never started.

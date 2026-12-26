@@ -6,7 +6,7 @@
 use super::{FixtureCore, chat, close_menus};
 use crate::{
     commands::Command,
-    model::{FullPicture, PictureViewer, ShellState},
+    model::{FullPicture, PicturePage, PictureViewer, ShellState},
 };
 
 /// How far a full picture is that nobody sends.
@@ -73,8 +73,18 @@ fn look_at(state: &mut ShellState, attachment: u64) {
     state.chat.viewer = PictureViewer::on(&state.chat, attachment).map(|viewer| PictureViewer {
         full: ON_ITS_WAY,
         pixels: Some(STATED),
+        pages: stated(viewer.pages),
         ..viewer
     });
+}
+
+/// The pages with the size every picture is said to have.
+fn stated(pages: Vec<PicturePage>) -> Vec<PicturePage> {
+    let page = |page| PicturePage {
+        pixels: Some(STATED),
+        ..page
+    };
+    pages.into_iter().map(page).collect()
 }
 
 /// The viewer says what its message says now, and closes with the message
@@ -88,6 +98,7 @@ pub(super) fn follow(state: &mut ShellState) {
             PictureViewer::on(&state.chat, viewer.attachment).map(|now| PictureViewer {
                 full: viewer.full,
                 pixels: viewer.pixels,
+                pages: stated(now.pages),
                 ..now
             });
     }

@@ -141,8 +141,9 @@ pub struct DecoderConfig {
     pub hardware: HardwareDecode,
     /// The graphics card that draws the pictures, when it takes them where
     /// they are: a decoder on the same card then leaves them there
-    /// (`Surface::Card`). Without it, and on another card, the hardware
-    /// decoders copy them into system memory.
+    /// (`Surface::Card`, `Surface::PixelBuffer`, `Surface::HardwareBuffer`).
+    /// Without it, and on another card, the hardware decoders copy them into
+    /// system memory.
     pub card: Option<DrawingCard>,
 }
 

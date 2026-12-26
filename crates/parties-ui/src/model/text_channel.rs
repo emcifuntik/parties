@@ -19,7 +19,12 @@ impl TextChannel {
     /// What the row says about its unread mentions: "3", "99+"; `None`
     /// when there are none.
     pub fn mention_badge(&self) -> Option<String> {
-        (self.mentions > 0).then(|| counted(self.mentions))
+        Self::badge_of(self.mentions)
+    }
+
+    /// The same for the mentions of several channels, counted together.
+    pub fn badge_of(mentions: u32) -> Option<String> {
+        (mentions > 0).then(|| counted(mentions))
     }
 }
 

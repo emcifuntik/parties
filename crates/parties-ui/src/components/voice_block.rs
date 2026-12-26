@@ -22,7 +22,7 @@ use lurq::{
 
 use super::{
     avatar::{AvatarLook, avatar},
-    control::{Grouped, Off, Said, control, hangs},
+    control::{Grouped, INERT, Off, Said, control, hangs},
     icon::{Icon, icon},
     menu_above,
     surface::{FILL, surfaced},
@@ -47,8 +47,6 @@ const BUTTON: f32 = 34.0;
 const PADDING: f32 = 10.0;
 /// Space between the block (or the Stream button) and a menu above it.
 const MENU_GAP: f32 = 6.0;
-/// Opacity of a control that has nothing to act on (no room joined).
-const INERT: f32 = 0.4;
 
 /// The figures the place of the latency holds: what a line has short of
 /// that many moves nothing beside it.

@@ -4,9 +4,10 @@
 //! |---|---|
 //! | [`EFFECT_QUEUE_CAPACITY`] | The command that would add one more effect shows the notice "Too much is going on" and its effects are dropped |
 //! | [`MAX_EFFECTS_IN_FLIGHT`] | The next effect waits in the queue until one finishes |
-//! | [`MAX_VOICE_EFFECTS_IN_FLIGHT`] | The same for the mute, the deafen and the voice room of the user, which have a queue and places of their own: nothing else keeps them waiting |
+//! | [`MAX_VOICE_EFFECTS_IN_FLIGHT`] | The same for the mute, the deafen and the voice room of the user, and for a party that is given up, which have a queue and places of their own: nothing else keeps them waiting |
 //! | [`MAX_DEFERRED_COMMANDS`] | A command sent from inside another command's turn beyond this is dropped |
 //! | [`TOAST_LIFETIME`] | The notice leaves |
+//! | [`MICROPHONE_AWAY_AFTER`] | A microphone that alone is off is said to be; not a bound of anything that grows |
 //! | [`MAX_MOVING_MEMBERS`] | One more member moved to another voice room, while so many are on the way, is not moved: a notice says that too much is going on |
 //! | [`MOVE_SEEN_WITHIN`] | A move the party carried out and the window saw nothing of is over |
 //! | [`MEMBER_PAGE`], [`CODE_PAGE`], [`BAN_PAGE`], [`AUDIT_PAGE`] | One bulk request asks for no more rows than this |
@@ -80,6 +81,9 @@ pub const MAX_DEFERRED_COMMANDS: usize = 32;
 /// How long a short notice stays.
 pub const TOAST_LIFETIME: Duration = Duration::from_secs(6);
 
+/// How long the microphone has to be off, and the speakers not, before the
+/// window says so. The engine tries both once a second, one after the other.
+pub const MICROPHONE_AWAY_AFTER: Duration = Duration::from_secs(3);
 /// How many members may be on the way to another voice room at once.
 pub const MAX_MOVING_MEMBERS: usize = 32;
 

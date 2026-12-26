@@ -1,7 +1,7 @@
 //! The small dialogs of a party: a few fields, a code shown once, or a
 //! question before something that cannot be taken back.
 
-use super::{AdminChannel, KeyKind, MessageId, NewJoinCode, PartyId, Picker, UserId};
+use super::{AdminChannel, KeyKind, MessageId, NewJoinCode, PartyId, Picker, Secret, UserId};
 use crate::msg;
 
 /// A small dialog over the window. One is open at a time.
@@ -87,7 +87,7 @@ pub struct RenameChannel {
 pub struct JoinQr {
     /// The link the picture holds: the join code in its other spelling,
     /// with the address, the party's key and the secret.
-    pub link: String,
+    pub link: Secret<String>,
     /// The party it lets into.
     pub party: String,
     /// How often the code works and until when, as the view of the code

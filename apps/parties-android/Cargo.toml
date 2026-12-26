@@ -1,0 +1,110 @@
+[package]
+name = "parties-android"
+description = "The Parties 2.0 client for Android: the library its activity loads, which puts the engine, the client database, the keystore and the window together."
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT"
+publish = false
+
+# A workspace of its own, with its own lock file. It was made so for a fork of
+# lurq, which is no longer needed
+# (docs/architecture/20-android-client.md, section 4).
+[workspace]
+
+# The rules of the workspace, but for `unsafe_code`, which four files allow:
+# the system finds `android_main` and the native methods of Java by their
+# names, and naming a function for them counts as unsafe (`src/activity.rs`);
+# the activity comes to us as a pointer (`src/java.rs`); lurq takes a
+# picture of the decoder as one (`src/drawn_buffers.rs`); and a test calls what
+# stands in the table of JNI (`tests/java_answers.rs`).
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+undocumented_unsafe_blocks = "deny"
+
+[lib]
+# What the activity loads, and what the tests link.
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+# The devices of the phone, and what a call asks of the system.
+parties-audio = { path = "../../crates/parties-audio" }
+# The engine: sessions, the mirror of each server's state, voice, and the
+# network of the noise suppression, which only the clients carry.
+parties-core = { path = "../../crates/parties-core", features = ["denoise"] }
+# The decoders of the phone: how they are described, and what drives them.
+# With the assembly routines of the AV1 decoder on the processor, as in the
+# desktop client: a phone without a hardware decoder for AV1 has no other.
+# The compiler of the NDK builds them for a phone; the emulator's need `nasm`.
+parties-encdec = { path = "../../crates/parties-encdec", features = ["software-av1-asm"] }
+# The texts about files, and which language is in use.
+parties-l10n = { path = "../../crates/parties-l10n" }
+# What the clients for phones share: the client put together, and what follows
+# it for the phone.
+parties-phone = { path = "../../crates/parties-phone" }
+# The keystore of the system.
+parties-store = { path = "../../crates/parties-store" }
+# What the engine decodes with: the phone first, the processor after it.
+parties-video = { path = "../../crates/parties-video" }
+# The window, and what its feed asks of files.
+parties-ui = { path = "../../crates/parties-ui" }
+# Logs, which end in the log of the system (MIT).
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry", "std"] }
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
+thiserror = { version = "2", default-features = false, features = ["std"] }
+
+# The calls to the activity's own Java, in the version `android-activity` has
+# (MIT OR Apache-2.0).
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
+# How the window draws the buffers of the decoder. `parties-ui` chooses its
+# features.
+lurq = { version = "0.88", default-features = false }
+
+[build-dependencies]
+# Makes a function of each message in `l10n/`, and checks the files.
+parties-l10n-build = { path = "../../crates/parties-l10n-build" }
+
+[dev-dependencies]
+# The table of JNI, of which a test makes one of its own (MIT OR Apache-2.0).
+jni-sys = "0.4.1"
+# The join link of the server of a test.
+parties-identity = { path = "../../crates/parties-identity", default-features = false }
+# A directory per test for the data of the client.
+tempfile = "3"
+# The runtime the server of a test runs on (MIT).
+tokio = { version = "1.44", default-features = false, features = ["rt-multi-thread", "sync"] }
+# How the server of a test sends.
+parties-transport = { path = "../../crates/parties-transport" }
+
+# The test of the files runs the client against a real server in the same
+# process. On Android the tests are only linted, and the server is not built
+# there.
+[target.'cfg(not(target_os = "android"))'.dev-dependencies]
+parties-server = { path = "../../crates/parties-server" }
+
+[patch.crates-io]
+# As in the workspace.
+rav1d = { git = "https://github.com/memorysafety/rav1d", rev = "1cdd04065421c51acf1900a5fbb03dcd4da344ed" }
+# As in the workspace, where Cargo.toml says why.
+swash = { path = "../../vendor/swash" }
+cosmic-text = { path = "../../vendor/cosmic-text" }
+# jni-sys 0.4.1 as it is on crates.io, but for the functions of JNI that answer
+# with a `jboolean` (`src/answers.rs`). It takes that for a `bool` of Rust, and
+# Rust takes the register of such an answer to be clear above its byte. The
+# calling convention of ARM64 does not say so: the package ended at its first
+# start in the emulator's translator for ARM, where jni took "no exception" for
+# one. The copy reads the byte alone, for jni and for the code its macros make.
+# Not in the other workspaces: nothing they ship has jni.
+# `tests/java_answers.rs` holds the copy to that. It goes with the first jni-sys
+# that reads the byte; look at its advisories by hand, as for swash. Not
+# reported upstream yet.
+jni-sys = { path = "../../vendor/jni-sys" }

@@ -308,6 +308,15 @@ speakers-unusable = The speakers cannot be used.
 microphone-not-listed = The microphone could not be listed.
 speakers-not-listed = The speakers could not be listed.
 
+# On a phone: neither the voices nor the microphone work for now. Often it is a telephone call or another app, but it can
+# also be a phone that is locked or a headset that is just being connected, so the text must not name a cause. The app
+# tries again until it works.
+sound-interrupted = The sound is paused. Parties keeps trying to bring it back.
+
+# On a phone, while the others are heard: the phone does not let the app use the microphone for now. As above, no cause.
+# Shown until the microphone is back.
+microphone-paused = Your microphone is off for now, and nobody hears you. Parties keeps trying to turn it on.
+
 # A sentence with the reason follows.
 # $party (String) - the name of the party
 connect-failed = Could not connect to { $party }.

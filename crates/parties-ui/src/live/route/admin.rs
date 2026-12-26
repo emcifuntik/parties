@@ -412,10 +412,10 @@ pub(super) fn route(
             msg::copied_party_fingerprint(),
         ),
         AdminCommand::CopyNewJoinCode => new_code(view)
-            .map(|code| copy(code.code.clone(), msg::copied_join_code()))
+            .map(|code| copy(code.code.as_str(), msg::copied_join_code()))
             .unwrap_or_default(),
         AdminCommand::CopyJoinLink => new_code(view)
-            .map(|code| copy(code.link.clone(), msg::copied_join_link()))
+            .map(|code| copy(code.link.as_str(), msg::copied_join_link()))
             .unwrap_or_default(),
 
         AdminCommand::SelectRole(role) => {

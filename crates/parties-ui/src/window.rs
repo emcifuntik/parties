@@ -5,6 +5,8 @@
 //! [`run_with`] is for the platform shell, which also decides where the
 //! window opens, whether it takes the focus, what a close does, and has
 //! work of its own for the window's thread ([`StartOptions`], [`Host`]).
+//! On Android the window is that of an activity, and `run_in` opens it.
+//! It has the application of a desktop or that of a phone ([`Form`]).
 //!
 //! # The window of a popped-out stream
 //!
@@ -37,19 +39,23 @@ use lurq::{
         component::Component,
         ctx::{Ctx, Timeout},
         wgpu_render::WgpuRenderEngine,
-        window::AppEvent,
         winit_shell::WinitWindow,
     },
     core::{Locale, effect::Effect},
     node::Element,
 };
 
-pub use self::host::{AskFullScreen, ChangeFullScreen, Host};
 pub use self::{
+    app_events::{AppState, OnAppState, OnLink},
+    clipboard::Clipboard,
+    edit::{EditCommand, shortcut},
+    form::{Form, app, frameless},
     glyph_sheet::{MAX_ATLAS_HEIGHT, MAX_SHEET_HEIGHT},
     gpu_memory::{
         GPU_MEMORY_INTERVAL, GpuAllocations, GpuMemory, MAX_GPU_MEMORY_KINDS, OnGpuMemory,
     },
+    host::{AskFullScreen, ChangeFullScreen, Host},
+    message::run_message,
     renderer::{FAILURE_FORGOTTEN, FailedFrames, MAX_FAILED_FRAMES, Renderer},
 };
 pub use crate::components::pop_out::{HoldShape, NativeWindow};
@@ -57,32 +63,30 @@ pub use crate::components::pop_out::{HoldShape, NativeWindow};
 /// way of its own. What is opened is checked before it comes here
 /// ([`parties_proto::links::is_link`]).
 pub use lurq::app::open_url::open_url;
+#[cfg(target_os = "android")]
+pub use lurq::app::winit_shell::AndroidApp;
 
-use self::card::CardOfReports;
-use self::gpu_memory::GpuMemoryProbe;
-use self::menu::name_the_menu;
+use self::{app_events::AppListener, card::CardOfReports, gpu_memory::GpuMemoryProbe};
 use crate::{
     PopOut, Shell, ShellModel,
     components::pop_out::{self, PopOutProps},
     l10n,
     model::{PopOutPlace, Proportions},
     theme,
-    theme::metrics::{WINDOW_HEIGHT, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, WINDOW_WIDTH},
+    theme::metrics::{WINDOW_HEIGHT, WINDOW_WIDTH},
 };
 
+mod app_events;
 mod card;
+mod clipboard;
+mod edit;
+mod form;
 mod glyph_sheet;
 mod gpu_memory;
 mod host;
 mod menu;
+mod message;
 mod renderer;
-
-/// A lurq app with the Parties fonts and typography roles installed.
-pub fn app() -> App {
-    let mut app = App::new();
-    theme::install(&mut app);
-    app
-}
 
 /// An empty tree that renders with wgpu (Direct3D 12 on Windows).
 pub fn tree() -> Tree {
@@ -107,18 +111,6 @@ pub fn tree_with(on_gpu_memory: Option<OnGpuMemory>) -> Tree {
         Box::new(Renderer::new(engine, failed.clone()))
     });
     tree
-}
-
-/// Applies the main window's settings: title, the design's size, the
-/// smallest size the three-panel layout supports, and no system frame (the
-/// shell draws the title bar and asks the system for rounded corners).
-pub fn frameless(window: WinitWindow) -> WinitWindow {
-    window
-        .with_title(l10n::APP)
-        .with_size(WINDOW_WIDTH, WINDOW_HEIGHT)
-        .with_min_size(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT)
-        .with_decorations(false)
-        .with_rounded_corners(true)
 }
 
 /// Longer than any way in of the interface: what [`open_complete`] moves
@@ -252,13 +244,15 @@ pub type OnWake = Arc<dyn Fn() + Send + Sync>;
 /// The host's answer to a close: `true` closes the window.
 pub type OnClose = Arc<dyn Fn() -> bool + Send + Sync>;
 
-/// Given a link the system opens the application with.
-pub type OnLink = Arc<dyn Fn(String) + Send + Sync>;
+/// Told that the user went back from the first page.
+pub type OnBack = Arc<dyn Fn() + Send + Sync>;
 
 /// What a host (the platform shell) gives the main window when it starts
 /// it. The default is what [`run`] does.
 #[derive(Default)]
 pub struct StartOptions {
+    /// Which application the window has: that of a desktop, if nobody says.
+    pub form: Form,
     /// Where the window opens, in physical pixels of the screen; the
     /// system's choice when `None`.
     pub position: Option<(i32, i32)>,
@@ -274,11 +268,20 @@ pub struct StartOptions {
     /// which ends [`run_with`]; `false` keeps it open, for a host that
     /// hides it in a tray instead. Without it a close closes.
     pub on_close: Option<OnClose>,
+    /// Told on the window's thread when the user goes back by a key, as is
+    /// the "back" of a phone's system, and the application of
+    /// [`Form::Phone`] has no way back left; the desktop's never calls it.
+    /// The key counts as taken: what follows is the host's to do. Without
+    /// it nothing follows.
+    pub on_back: Option<OnBack>,
     /// Given each link the system opens the running application with, on
     /// the window's thread: on macOS, where such a link is an event of the
     /// application and not an argument of a new process. The link that
     /// started the application comes this way too.
     pub on_link: Option<OnLink>,
+    /// Told on the window's thread that the application comes to the front
+    /// or leaves it, on the systems that say so: those of phones.
+    pub on_app_state: Option<OnAppState>,
     /// Called once on the window's thread, before the window opens, with
     /// what the host needs of it.
     pub on_start: Option<Box<dyn FnOnce(Host)>>,
@@ -296,6 +299,8 @@ pub struct StartOptions {
     /// Keeps the window of a popped-out stream in the proportions of its
     /// picture while an edge is dragged. Without it nothing does.
     pub hold_shape: Option<HoldShape>,
+    /// The clipboard of the text fields; the toolkit's own when `None`.
+    pub clipboard: Option<Arc<dyn Clipboard>>,
     /// When the window goes into full screen or out of it
     /// ([`Host::set_full_screen`]); at once without it.
     pub change_full_screen: Option<ChangeFullScreen>,
@@ -308,6 +313,7 @@ pub struct StartOptions {
 impl core::fmt::Debug for StartOptions {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("StartOptions")
+            .field("form", &self.form)
             .field("position", &self.position)
             .field("size", &self.size)
             .field("without_focus", &self.without_focus)
@@ -323,9 +329,11 @@ type HostSlot = Arc<Mutex<Option<Host>>>;
 #[derive(Clone)]
 struct HostedProps {
     model: ShellModel,
+    form: Form,
+    on_back: Option<OnBack>,
     on_wake: Option<OnWake>,
     on_close: Option<OnClose>,
-    on_link: Option<OnLink>,
+    app_listener: AppListener,
     /// Whether the window starts hidden.
     hidden: bool,
     hold_shape: Option<HoldShape>,
@@ -341,9 +349,10 @@ impl PartialEq for HostedProps {
     }
 }
 
-/// The shell, with what a host hangs on the window: a timer of no length
+/// The application, with what a host hangs on the window: a timer of no length
 /// that runs the host's work on the window's thread, and the answer to a
-/// close. It also opens the window of a stream that was popped out.
+/// close. On a desktop it also opens the window of a stream that was popped
+/// out.
 struct Hosted {
     /// Kept so that the timer lives as long as the window.
     _wake: Timeout,
@@ -376,13 +385,7 @@ impl Component for Hosted {
                 // A request that is dropped keeps the window open.
             });
         }
-        if let Some(on_link) = props.on_link {
-            window.on_app_event(move |event| {
-                if let AppEvent::OpenUrl(link) = event {
-                    on_link(link.clone());
-                }
-            });
-        }
+        props.app_listener.listen(&window);
         let wake: OnWake = {
             let timer = timer.clone();
             Arc::new(move || timer.start())
@@ -409,6 +412,9 @@ impl Component for Hosted {
 
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
         let props = ctx.props::<HostedProps>().clone();
+        if props.form == Form::Phone {
+            return form::phone(ctx, props.model, props.on_back);
+        }
         follow_pop_out(
             ctx,
             &props.model,
@@ -424,41 +430,71 @@ impl Component for Hosted {
 /// the screen, a start that leaves the focus where it is, a say in whether
 /// a close closes, and a way to run its own work on the window's thread.
 pub fn run_with(model: ShellModel, options: StartOptions) {
-    let mut app = app();
-    let mut tree = tree_with(options.on_gpu_memory);
+    main_window(&model, options).run();
+}
+
+/// [`run_with`] in an activity of Android, the one `android_main` is given:
+/// the system makes the window there and says how large it is, so the place
+/// and the size of the options count for nothing.
+#[cfg(target_os = "android")]
+pub fn run_in(activity: AndroidApp, model: ShellModel, options: StartOptions) {
+    main_window(&model, options).run_in(activity);
+}
+
+/// The main window of [`run_with`] on `model`, complete and not opened: its
+/// application, its tree, and what its host holds. Without a window of the
+/// system it is what a test looks at.
+pub fn mounted(model: &ShellModel, options: &StartOptions) -> (App, Tree, Option<Host>) {
+    let mut app = options.form.app();
+    if let Some(clipboard) = &options.clipboard {
+        clipboard::install(&app, clipboard);
+    }
+    let mut tree = tree_with(options.on_gpu_memory.clone());
     let slot = HostSlot::default();
-    #[cfg(feature = "mcp")]
-    let tree_model = model.clone();
     tree.mount_root::<Hosted>(
         &mut app,
         HostedProps {
-            model,
-            on_wake: options.on_wake,
-            on_close: options.on_close,
-            on_link: options.on_link,
+            model: model.clone(),
+            form: options.form,
+            on_back: options.on_back.clone(),
+            on_wake: options.on_wake.clone(),
+            on_close: options.on_close.clone(),
+            app_listener: AppListener {
+                on_link: options.on_link.clone(),
+                on_state: options.on_app_state.clone(),
+            },
             hidden: options.hidden,
-            hold_shape: options.hold_shape,
-            change_full_screen: options.change_full_screen,
+            hold_shape: options.hold_shape.clone(),
+            change_full_screen: options.change_full_screen.clone(),
             host: Arc::clone(&slot),
         },
     );
-    open_complete(&mut tree, &mut app, options.size);
+    let size = options.size.unwrap_or(options.form.size());
+    open_complete(&mut tree, &mut app, Some(size));
     let host = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
     #[cfg(feature = "mcp")]
-    if let Some(mcp) = options.mcp {
-        let handle = crate::mcp::enable(&mut tree, &tree_model, host.clone(), mcp);
+    if let Some(mcp) = options.mcp.clone() {
+        let handle = crate::mcp::enable(&mut tree, model, host.clone(), mcp);
         if handle.port() == 0 {
             eprintln!("parties: the MCP endpoint could not start");
         }
     }
+    (app, tree, host)
+}
+
+/// [`mounted`] in the window of the system it opens in.
+fn main_window(model: &ShellModel, options: StartOptions) -> WinitWindow {
+    let (app, tree, host) = mounted(model, &options);
     if let Some(host) = &host {
-        name_the_menu(&app, host.clone());
+        menu::name_the_menu(&app, host.clone());
     }
     if let (Some(host), Some(on_start)) = (host, options.on_start) {
         on_start(host);
     }
 
-    let mut window = frameless(WinitWindow::new(app, tree))
+    let mut window = options
+        .form
+        .framed(WinitWindow::new(app, tree))
         // A hidden macOS application that took the focus would leave the
         // user in front of nothing.
         .with_start_without_focus(
@@ -477,5 +513,5 @@ pub fn run_with(model: ShellModel, options: StartOptions) {
     if let Some(on_resized) = options.on_resized {
         window = window.on_size_changed(on_resized);
     }
-    window.run();
+    window
 }

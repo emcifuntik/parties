@@ -339,8 +339,8 @@ impl SessionHandle {
             .await
     }
 
-    /// Closes a chat. Its window goes; the uploads of its draft and of its
-    /// messages that were not delivered are cancelled.
+    /// Closes a chat and cancels the uploads of its draft. It goes once no
+    /// message sent there is undelivered, or when another needs its room.
     pub async fn close_chat(&self, channel_id: u64) {
         self.tell(Command::Chat(ChatCommand::Close { channel_id }))
             .await;

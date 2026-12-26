@@ -5,7 +5,7 @@ use parties_proto::v2;
 
 use super::PageKind;
 use crate::live::view::MoveNumber;
-use crate::model::RoleId;
+use crate::model::{RoleId, Secret};
 
 /// What a request returned.
 #[derive(Clone, Debug, PartialEq)]
@@ -14,7 +14,7 @@ pub enum Answer {
     Done,
     Channel(v2::Channel),
     Role(v2::Role),
-    JoinCode(v2::CreateJoinCodeResult),
+    JoinCode(Secret<v2::CreateJoinCodeResult>),
     Stats(v2::FetchServerStatsResult),
     /// The party has what was saved, at this revision.
     Saved(u64),

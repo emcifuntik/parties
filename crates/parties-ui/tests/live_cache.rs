@@ -41,10 +41,12 @@ async fn client(seed: u8, name: &'static str, cache: Option<&Path>, attach: Vec<
         identity: Some(seed),
         name,
         options: LiveOptions {
-            files: Some(Arc::new(move |request: &FileRequest| match request {
-                FileRequest::Attach => attach.clone(),
-                _ => Vec::new(),
-            })),
+            files: Some(Arc::new(
+                move |request: &FileRequest, _: &dyn Fn()| match request {
+                    FileRequest::Attach { .. } => attach.clone(),
+                    _ => Vec::new(),
+                },
+            )),
             ..LiveOptions::default()
         },
         config: EngineConfig {

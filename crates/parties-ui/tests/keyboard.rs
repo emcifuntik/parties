@@ -25,7 +25,7 @@ use parties_ui::{
     Command, ShellModel, ShellState,
     components::{
         pop_out::{PopOut, PopOutProps},
-        stream_view::FULLSCREEN_BAR_LINGER,
+        stream_fullscreen::FULLSCREEN_BAR_LINGER,
     },
     fixtures::{self, MESSAGE_SARA, Pictures},
     model::{HotkeyAction, InputMode, KeyChord, KeyName},

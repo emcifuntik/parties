@@ -19,7 +19,10 @@ use crate::msg;
 /// Attaches what `command` is about to the message being written in
 /// `chat`: what the user chooses in the dialog of the shell, or what was
 /// pasted. A message with as many files as it takes says so, and so does a
-/// channel the user may attach nothing in; nothing is asked for then.
+/// channel the user may attach nothing in; nothing is asked for then. While
+/// the files of an earlier choice are on their way, for whatever chat, nobody
+/// is asked for more, and nothing is said, since the button is off: a phone
+/// gets one choice after the other.
 pub(super) fn route(
     view: &mut ViewState,
     chat: ChatKey,
@@ -27,6 +30,9 @@ pub(super) fn route(
     command: Command,
     now_ms: i64,
 ) -> Vec<Effect> {
+    if command == Command::AttachFile && view.files_coming.is_some() {
+        return Vec::new();
+    }
     if let Some(why) = why_not_attach(data, chat.channel, now_ms) {
         view.failed(sentences(msg::the_file_not_attached(), why), now_ms);
         return Vec::new();
@@ -64,7 +70,7 @@ pub(super) fn route(
             );
             return Vec::new();
         }
-        _ => ChatCall::Attach,
+        _ => ChatCall::Attach { room },
     };
     vec![call(chat, attach)]
 }

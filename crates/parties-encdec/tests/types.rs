@@ -84,7 +84,11 @@ fn backend_kinds() {
     for backend in [Backend::Nvenc, Backend::Nvdec, Backend::Amf] {
         assert_eq!(backend.kind(), BackendKind::VendorGpu);
     }
-    for backend in [Backend::MediaFoundation, Backend::VideoToolbox] {
+    for backend in [
+        Backend::MediaFoundation,
+        Backend::VideoToolbox,
+        Backend::MediaCodec,
+    ] {
         assert_eq!(backend.kind(), BackendKind::OsFramework);
     }
     for backend in [Backend::OpenH264, Backend::SoftwareAv1] {
@@ -451,6 +455,10 @@ fn decode_errors_say_how_to_recover() {
     };
     assert_eq!(lost.recovery(), DecodeRecovery::RecreateWithoutHardware);
     assert!(lost.is_device_lost());
+
+    let off_the_card = DecodeError::NotOnTheCard(failure);
+    assert_eq!(off_the_card.recovery(), DecodeRecovery::RecreateInMemory);
+    assert!(!off_the_card.is_device_lost());
 
     let others = [
         DecodeError::Corrupt(failure),

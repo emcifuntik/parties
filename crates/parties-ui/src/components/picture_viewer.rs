@@ -19,22 +19,16 @@
 mod parts;
 mod stage;
 
-use std::{
-    sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::Duration,
-};
+use std::sync::{Mutex, PoisonError};
 
 use lurq::{
     app::{
         component::Component,
-        ctx::{Ctx, FocusHandle, Timeout},
+        ctx::Ctx,
         events::{KeyboardEvent, MouseEvent},
     },
     components::{Button, Column, Rect, Row, Stack},
-    core::{ElementRef, Signal},
+    core::ElementRef,
     layout::{Alignment, layout_kind::Justify},
     node::{Element, HitTestBehavior},
     ui::PictureFit,
@@ -47,6 +41,7 @@ use super::{
     layer_host,
     picture::{picture as pictured, pixels},
     picture_menu::{picture_popup, viewer_picture_menu},
+    picture_viewing::{LongWait, go_round},
     stream_view::bar_button,
     surface::FILL,
     tokens,
@@ -59,9 +54,6 @@ use crate::{
     view_model::{FullPixels, ShellModel},
 };
 
-/// How long a picture may take before the viewer says that it is on its
-/// way: one the engine still holds shows no flash of it.
-const LOADING_AFTER: Duration = Duration::from_millis(200);
 /// How far inside the corner of the picture its menu stands that a key
 /// opened.
 const MENU_INSIDE: f32 = 12.0;
@@ -72,11 +64,7 @@ const NOWHERE: f32 = 0.45;
 pub(crate) struct ViewerLayer {
     spots: Spots,
     drawn: Mutex<Drawn>,
-    /// Counts the pictures that were turned to, the same one again too.
-    turn: Arc<AtomicU64>,
-    /// The turn that has lasted for [`LOADING_AFTER`].
-    late: Signal<u64>,
-    wait: Timeout,
+    wait: LongWait,
 }
 
 /// Where the keyboard finds the parts of the viewer.
@@ -108,18 +96,10 @@ impl Component for ViewerLayer {
     type Props = ShellModel;
 
     fn create(ctx: &mut Ctx) -> Self {
-        let turn = Arc::new(AtomicU64::new(0));
-        let late = ctx.signal(0);
-        let wait = ctx.create_timeout(LOADING_AFTER, {
-            let (turn, late) = (Arc::clone(&turn), late.clone());
-            move || late.set(turn.load(Ordering::Relaxed))
-        });
         Self {
             spots: Spots::default(),
             drawn: Mutex::default(),
-            turn,
-            late,
-            wait,
+            wait: LongWait::new(ctx),
         }
     }
 
@@ -138,7 +118,9 @@ impl Component for ViewerLayer {
         };
         // While the viewer is open its root is there.
         let root = model.picture_viewer_root();
-        self.turn_to(&mut drawn, &viewer);
+        if drawn.attachment != Some(viewer.attachment) {
+            self.wait.begin();
+        }
         self.follow_keyboard(ctx, &mut drawn, &model, &viewer, &root);
 
         let (window, density) = {
@@ -259,15 +241,6 @@ impl Drawn {
 }
 
 impl ViewerLayer {
-    /// Starts the wait for the card that says a picture is on its way,
-    /// when the viewer opened or went to another picture.
-    fn turn_to(&self, drawn: &mut Drawn, viewer: &PictureViewer) {
-        if drawn.attachment != Some(viewer.attachment) {
-            self.turn.fetch_add(1, Ordering::Relaxed);
-            self.wait.restart();
-        }
-    }
-
     /// Takes the keyboard as the viewer opens, and keeps it when the
     /// control it was on goes.
     fn follow_keyboard(
@@ -408,7 +381,7 @@ impl ViewerLayer {
         viewer: &PictureViewer,
         window: (f32, f32),
     ) -> Stack {
-        let late = self.late.get() == self.turn.load(Ordering::Relaxed);
+        let late = self.wait.is_over();
         let card: Option<Column> = match viewer.full {
             FullPicture::Coming(percent) => late.then(|| parts::loading(tokens, percent)),
             FullPicture::Ready => None,
@@ -492,24 +465,6 @@ impl ViewerLayer {
         }
         buttons
     }
-}
-
-/// Goes to the next of `stops`, or back, and round at either end.
-fn go_round(focus: &FocusHandle, stops: &[ElementRef], back: bool) {
-    let count = stops.len();
-    if count == 0 {
-        return;
-    }
-    let here = stops
-        .iter()
-        .position(|stop| stop.focus_signal().get_untracked());
-    let to = match (here, back) {
-        (Some(at), false) => (at + 1) % count,
-        (Some(at), true) => (at + count - 1) % count,
-        (None, false) => 0,
-        (None, true) => count - 1,
-    };
-    focus.focus_visible(&stops[to]);
 }
 
 fn step(model: &ShellModel, viewer: &PictureViewer, way: PictureStep) {

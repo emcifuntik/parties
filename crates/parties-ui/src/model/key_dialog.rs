@@ -6,7 +6,7 @@
 //! says each step itself: `key_steps` makes the dialog of a step, and
 //! `key_pin` holds the two that ask for a PIN.
 
-use super::{KeyKind, KeyPin, KeyProblem, KeyReplug, NewKeyPin};
+use super::{KeyKind, KeyPin, KeyProblem, KeyReplug, NewKeyPin, Secret};
 use crate::msg;
 
 /// A dialog about a key. One is open at a time.
@@ -30,7 +30,7 @@ pub enum KeyDialog {
     Problem(KeyProblem),
     /// "Your recovery phrase": the words, in order, for as long as the
     /// dialog is open and no longer.
-    RecoveryPhrase(Vec<String>),
+    RecoveryPhrase(Secret<Vec<String>>),
 }
 
 impl KeyDialog {

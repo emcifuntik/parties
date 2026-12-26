@@ -7,7 +7,8 @@
 //! - [`view_model`]: [`ShellModel`], the state as reactive signals. Views read
 //!   it; the owner of the state writes it with `apply`; controls call
 //!   `dispatch`.
-//! - [`components`]: the views, rooted at [`Shell`].
+//! - [`components`]: the views, rooted at [`Shell`] in a window of the
+//!   desktop and at [`PhoneShell`] on a phone.
 //! - [`l10n`]: every text the window shows, from Fluent files.
 //! - [`theme`]: lights, colour tokens and typography roles.
 //! - [`fixtures`]: the design's chat window as data, and an in-memory
@@ -46,6 +47,7 @@ pub mod window;
 pub(crate) use l10n::msg;
 
 pub use commands::Command;
+pub use components::phone::PhoneShell;
 pub use components::pop_out::PopOut;
 pub use components::shell::Shell;
 pub use model::ShellState;

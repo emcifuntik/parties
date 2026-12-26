@@ -14,11 +14,18 @@
 mod admin;
 mod appearance;
 mod attach;
+mod away;
+mod card;
 mod chat;
 mod devices;
+mod first_run;
 mod history;
+mod join;
 mod keys;
 mod lookup;
+mod mentions;
+mod middle;
+mod mute;
 mod names;
 mod open_lists;
 mod outside;
@@ -32,22 +39,25 @@ mod settle;
 mod share_behind;
 mod signed_in;
 mod stills;
+mod trust;
 mod updates;
 mod video;
 
-use parties_core::{AudioSettings, DeviceChoice, DeviceError, DeviceId, DeviceProblem};
+use parties_core::{AudioSettings, DeviceChoice, DeviceId};
 use parties_proto::v2::{self, ChannelKind};
 use parties_store::Settings;
 use parties_store::settings as stored;
 
 pub use self::admin::moves_upkeep;
-pub use self::chat::{chat_changed, kept_mentions, wanted_chat, written};
+pub use self::chat::{chat_changed, wanted_chat};
 pub use self::devices::{
-    camera_preview_changed, chosen_camera, devices_upkeep, follow_preview, video_page_in_view,
+    audio_changed, camera_preview_changed, chosen_camera, devices_upkeep, follow_preview,
+    video_page_in_view,
 };
 pub use self::history::note_place;
 use self::keys::ask_key;
 pub use self::lookup::{join_upkeep, parties_watched, wanted_lookup, watch_effect};
+pub use self::mentions::{kept_mentions, written};
 use self::names::{ask_own_name, set_nickname};
 use self::outside::copy;
 pub use self::pages::{capture_upkeep, pages_upkeep};
@@ -56,39 +66,31 @@ pub use self::reading::{chat_on_show, chat_upkeep, in_view};
 pub use self::settle::{sessions_changed, settle};
 pub use self::stills::wanted_stills;
 pub use self::updates::{updates_told, updates_upkeep};
-pub(super) use self::video::camera_on_show;
-pub(super) use self::video::heard;
 pub use self::video::{
     DiagnosticsWish, StreamWish, camera_wish, diagnostics_in_view, full_screen, shown_streams,
     stats_in_view, stream_on_show, stream_upkeep, stream_wish, wanted_stream, watch_steps,
 };
-use super::effect::{Ask, Effect, JoinTarget, Page, PartyRequest, Then};
+pub(super) use self::video::{camera_on_show, heard};
+use super::effect::{Ask, Effect, Page, PartyRequest, Then};
 use super::lists;
 use super::project::{
-    channel_row, mbps, meter_in_view, reconnecting_session, sensitivity_db, stored_light,
-    stored_switch, volume_percent,
+    channel_row, mbps, meter_in_view, sensitivity_db, stored_light, stored_switch, volume_percent,
 };
-use super::source::{AudioData, PartyData, SessionSource, Sources};
-use super::target;
+use super::source::{PartyData, SessionSource, Sources};
 use super::view::{Owned, ViewState};
 use crate::commands::Command;
 use crate::model::{
     AdminChannel, CenterView, ChannelId, CodecChoice, Confirm, ConfirmAction, CreateChannel,
-    CreateIdentity, Direction, HotkeyClash, InputMode, JoinDialog, JoinHolds, JoinServer,
-    KeyDialog, KeyHome, KeyKind, KeyStorage, KeyTask, NewJoinCode, Onboarding, PHRASE_WORDS,
-    PartyId, PartySettingsPage, PictureCrop, Presence, Prompt, RenameChannel, RestoreIdentity,
-    RestoreMethod, RoleId, RoomId, SettingsPage, TrustDialog, TrustKind, View, VoiceBlockMenu,
+    CreateIdentity, Direction, HotkeyClash, InputMode, KeyDialog, KeyHome, KeyKind, KeyStorage,
+    KeyTask, NewJoinCode, Onboarding, PartyId, PartySettingsPage, PictureCrop, Presence, Prompt,
+    RenameChannel, RoleId, RoomId, SettingsPage, View, VoiceBlockMenu,
 };
 use crate::msg;
 
 /// The first step of the first run. The key lives on this device until
 /// the user chooses another home for it.
 pub fn first_step() -> Onboarding {
-    Onboarding::Create(CreateIdentity {
-        name: String::new(),
-        picture: None,
-        home: KeyHome::Device,
-    })
+    Onboarding::Create(CreateIdentity::new(String::new(), KeyHome::Device))
 }
 
 /// The party in front and its session.
@@ -353,9 +355,7 @@ pub fn slider_settings(sources: &Sources, view: &ViewState, owned: &Owned) -> Ve
 /// Whether what the engine keeps on disk is in view: the Storage page is.
 /// A change of it starts a turn only then.
 pub fn kept_in_view(view: &ViewState) -> bool {
-    view.onboarding.is_none()
-        && view.view == View::Settings
-        && view.settings_page == SettingsPage::Storage
+    view.shows_settings(SettingsPage::Storage)
 }
 
 /// The input meter runs while the Voice and audio page is in view. `was`
@@ -364,62 +364,6 @@ pub fn kept_in_view(view: &ViewState) -> bool {
 pub fn meter_effect(was: bool, view: &ViewState) -> Option<Effect> {
     let now = meter_in_view(view);
     (now != was).then_some(Effect::SetMonitoring(now))
-}
-
-/// What a change of the engine's audio makes the window say: a device the
-/// user chose that is not there any more, a direction that does not open.
-pub fn audio_changed(view: &mut ViewState, before: &AudioData, after: &AudioData, now_ms: i64) {
-    for (microphone, before, after) in [
-        (true, &before.input, &after.input),
-        (false, &before.output, &after.output),
-    ] {
-        if after.problem == before.problem {
-            continue;
-        }
-        match &after.problem {
-            Some(DeviceProblem::FellBack { wanted, .. }) => view.failed(
-                if microphone {
-                    msg::microphone_fell_back(wanted)
-                } else {
-                    msg::speakers_fell_back(wanted)
-                },
-                now_ms,
-            ),
-            // The system asks by itself, in a window of its own.
-            Some(DeviceProblem::Unavailable(DeviceError::NotAnswered)) => {}
-            Some(DeviceProblem::Unavailable(DeviceError::NotAllowed)) if microphone => {
-                view.failed(
-                    if crate::ON_A_MAC {
-                        msg::microphone_not_allowed_mac()
-                    } else {
-                        msg::microphone_not_allowed()
-                    },
-                    now_ms,
-                );
-            }
-            Some(DeviceProblem::Unavailable(_) | DeviceProblem::UnsupportedRate(_)) => {
-                view.failed(
-                    if microphone {
-                        msg::microphone_unusable()
-                    } else {
-                        msg::speakers_unusable()
-                    },
-                    now_ms,
-                );
-            }
-            Some(DeviceProblem::ListFailed(_)) => {
-                view.failed(
-                    if microphone {
-                        msg::microphone_not_listed()
-                    } else {
-                        msg::speakers_not_listed()
-                    },
-                    now_ms,
-                );
-            }
-            None => {}
-        }
-    }
 }
 
 fn toggle_menu(view: &mut ViewState, menu: VoiceBlockMenu) {
@@ -449,58 +393,6 @@ fn connect(view: &mut ViewState, sources: &Sources, party: u64) -> Vec<Effect> {
     }
     view.unreachable.remove(&party);
     vec![Effect::Connect { party }]
-}
-
-/// Opens the join dialog with its field empty: Home has no field of its
-/// own, the code is pasted into the dialog's.
-fn open_join(view: &mut ViewState, sources: &Sources) {
-    view.join_line = None;
-    // A new dialog asks anew, also about a code the last one held.
-    view.join_asks = view.join_asks.wrapping_add(1);
-    view.join = Some(JoinDialog {
-        holds: JoinHolds::Nothing,
-        server: JoinServer::Unknown,
-        code: String::new(),
-        name: sources.client.settings.account.display_name.clone(),
-        error: None,
-    });
-}
-
-/// "Join" of the join dialog: connect to the party its code names, with
-/// the hash of the code as what the server's key must have and the secret
-/// of the code as what admits.
-/// Joins with the code in the join dialog; with `new_key`, the user
-/// chose the key the code names over the one this device trusts for the
-/// party at its address.
-fn continue_join(view: &mut ViewState, sources: &Sources, new_key: bool) -> Vec<Effect> {
-    if view.joining {
-        // One attempt at a time. The line of the dialog does not say so:
-        // it also reads "looking" while the party is only asked about,
-        // which holds nobody up.
-        return Vec::new();
-    }
-    let Some(dialog) = &mut view.join else {
-        return Vec::new();
-    };
-    dialog.holds = target::holds(&dialog.code);
-    if !dialog.holds.is_party() {
-        // What is wrong with the text stands under the field already: a
-        // typing mistake is told here, and nothing is sent anywhere.
-        dialog.error = None;
-        return Vec::new();
-    }
-    dialog.error = None;
-    dialog.server = JoinServer::Looking;
-    view.joining = true;
-    let name = dialog.name.trim();
-    vec![Effect::Join(JoinTarget {
-        code: dialog.code.trim().to_owned(),
-        // The name of the profile is what the client signs in with anyway.
-        name: Some(name.to_owned()).filter(|name| {
-            !name.is_empty() && *name != sources.client.settings.account.display_name
-        }),
-        new_key,
-    })]
 }
 
 /// A name as a channel takes it: trimmed, and for a text channel in lower
@@ -971,64 +863,6 @@ fn everywhere(sources: &Sources, failed: &str, request: impl Fn() -> PartyReques
         .collect()
 }
 
-fn create_identity(view: &mut ViewState, now_ms: i64) -> Vec<Effect> {
-    let Some(Onboarding::Create(create)) = &view.onboarding else {
-        return Vec::new();
-    };
-    let name = create.name.trim().to_owned();
-    if name.is_empty() {
-        return Vec::new();
-    }
-    match create.home {
-        KeyHome::Device => vec![Effect::CreateIdentity { name }],
-        KeyHome::Passkey => ask_key(view, KeyKind::Passkey, KeyTask::Create, now_ms),
-        KeyHome::HardwareKey => ask_key(view, KeyKind::HardwareKey, KeyTask::Create, now_ms),
-    }
-}
-
-fn restore_identity(view: &mut ViewState, now_ms: i64) -> Vec<Effect> {
-    let Some(Onboarding::Restore(restore)) = &mut view.onboarding else {
-        return Vec::new();
-    };
-    match restore.method {
-        RestoreMethod::Phrase => {}
-        // The system asks for the passkey or the hardware key: for the one
-        // on record, or for whichever the user has.
-        RestoreMethod::Passkey | RestoreMethod::HardwareKey => {
-            let kind = if restore.method == RestoreMethod::Passkey {
-                KeyKind::Passkey
-            } else {
-                KeyKind::HardwareKey
-            };
-            let task = if restore.missing.is_some() {
-                KeyTask::Unlock
-            } else {
-                KeyTask::Restore
-            };
-            restore.error = None;
-            return ask_key(view, kind, task, now_ms);
-        }
-        // A key file is chosen in a dialog of the shell: no source yet.
-        RestoreMethod::KeyFile => return Vec::new(),
-    }
-    if restore.words().len() < PHRASE_WORDS {
-        restore.error = Some(msg::phrase_word_count().to_owned());
-        return Vec::new();
-    }
-    restore.error = None;
-    let phrase = restore.phrase.clone();
-    vec![if restore.missing.is_some() {
-        // The key on record says which phrase is the right one: nothing
-        // else is taken.
-        Effect::RestoreSecret { phrase }
-    } else if restore.found().is_some() {
-        // The user saw the key of these words, and says it is theirs.
-        Effect::RestoreIdentity { phrase }
-    } else {
-        Effect::CheckPhrase { phrase }
-    }]
-}
-
 /// Applies `command` to the view state and returns what it asks of the
 /// engine and of the client database.
 pub fn route(
@@ -1056,63 +890,24 @@ pub fn route(
             view.view = other;
             Vec::new()
         }
-        Command::RetryParty(PartyId(party)) => match sources.session_of(party) {
-            Some(session) if !session.data.connection.is_connected() => {
-                vec![Effect::Reconnect {
-                    session: session.key,
-                }]
-            }
-            Some(_) => Vec::new(),
-            None => connect(view, sources, party),
-        },
+        Command::RetryParty(PartyId(party)) => away::retry(view, sources, party),
         Command::SelectChannel(ChannelId(channel)) => chat::select(view, sources, channel),
         Command::JoinRoom(RoomId(room)) => rooms::join(view, sources, room),
         Command::LeaveRoom => rooms::leave(view, sources),
         Command::ShowRoom => {
-            if front(view, sources).is_some_and(|(_, session)| session.data.own_room().is_some()) {
-                if view.center == CenterView::Room {
-                    // Already on the room: back from the stream to its
-                    // tiles. The stream is not watched any more, unless it
-                    // is in a window of its own: that one stays.
-                    if view.stream.is_some_and(|shown| !shown.popped_out) {
-                        view.stream = None;
-                    }
-                } else {
-                    view.center = CenterView::Room;
-                }
-            }
+            middle::show_room(view, sources);
             Vec::new()
         }
         Command::ShowChat => {
             view.center = CenterView::Chat;
             Vec::new()
         }
-        Command::ToggleMute => {
-            let Some((party, session)) = voice(view, sources) else {
-                return Vec::new();
-            };
-            // A moderator muted the user: the button is off, and so is the
-            // hotkey, until they take it back.
-            if session.data.own().server_muted {
-                return Vec::new();
-            }
-            let voice = &session.data.voice;
-            let mut effects = vec![Effect::SetMuted {
-                session: session.key,
-                party,
-                muted: !voice.muted,
-            }];
-            // Speaking while deafened makes no sense: unmuting turns the
-            // sound back on.
-            if voice.muted && voice.deafened {
-                effects.push(Effect::SetDeafened {
-                    session: session.key,
-                    party,
-                    deafened: false,
-                });
-            }
-            effects
+        Command::ShowLists => {
+            view.show_lists();
+            Vec::new()
         }
+        Command::ToggleMute => mute::toggle(view, sources),
+        Command::SetMuted(muted) => mute::set(view, sources, muted),
         Command::ToggleDeafen => match voice(view, sources) {
             Some((party, session)) if !session.data.own().server_deafened => vec![Effect::SetDeafened {
                 session: session.key,
@@ -1196,17 +991,14 @@ pub fn route(
             }
             Vec::new()
         }
-        Command::CreateIdentity => create_identity(view, now_ms),
+        Command::CreateIdentity => first_run::create(view, now_ms),
         Command::ShowRestore => {
-            if view.onboarding.is_some() {
-                view.onboarding = Some(Onboarding::Restore(RestoreIdentity::new()));
-            }
+            view.onboarding = view.onboarding.take().map(Onboarding::restores);
             Vec::new()
         }
         Command::BackToCreate => {
-            if view.onboarding.is_some() {
-                view.onboarding = Some(first_step());
-            }
+            let step = view.onboarding.take();
+            view.onboarding = step.map(|step| step.left().unwrap_or_else(first_step));
             Vec::new()
         }
         Command::SetRestoreMethod(method) => {
@@ -1220,7 +1012,7 @@ pub fn route(
             }
             Vec::new()
         }
-        Command::RestoreIdentity => restore_identity(view, now_ms),
+        Command::RestoreIdentity => first_run::restore(view, now_ms),
         Command::UseAnotherIdentity => {
             if sources.client.identity.is_some() {
                 view.prompt = Some(Prompt::Confirm(Confirm::use_another_identity()));
@@ -1285,9 +1077,8 @@ pub fn route(
             view.renaming = None;
             Vec::new()
         }
-        Command::CancelReconnect => reconnecting_session(sources, view)
-            .map(|session| vec![Effect::Disconnect { session }])
-            .unwrap_or_default(),
+        Command::CancelReconnect => away::cancel(view, sources),
+        Command::GiveUpRoom => away::give_up_room(view, sources),
         Command::DismissToast(id) => {
             view.toasts.retain(|entry| entry.toast.id != id);
             Vec::new()
@@ -1584,61 +1375,20 @@ pub fn route(
             Vec::new()
         }
         Command::JoinWithCode => {
-            open_join(view, sources);
+            join::open(view, sources);
             Vec::new()
         }
         Command::CancelJoin => {
             // The connect that may be under way is not waited for any more.
-            view.joining = false;
+            view.joining.give_up();
             view.join = None;
             Vec::new()
         }
-        Command::ContinueJoin => continue_join(view, sources, false),
-        Command::TrustParty => match view.trust.take() {
-            Some(TrustDialog {
-                kind: TrustKind::FirstContact { remember, .. },
-                ..
-            }) => {
-                view.joining = true;
-                vec![Effect::AnswerTrust {
-                    accept: true,
-                    remember,
-                }]
-            }
-            // "Trust the new key": the code is joined with again, and the
-            // pin gives way to its key once the server proved it.
-            Some(TrustDialog {
-                kind: TrustKind::NewKeyInCode { .. },
-                ..
-            }) => continue_join(view, sources, true),
-            // A changed key has no "trust it anyway": a new join code from
-            // the party's owner is the way back.
-            other => {
-                view.trust = other;
-                Vec::new()
-            }
-        },
-        Command::CancelTrust => {
-            view.joining = false;
-            match view.trust.take() {
-                Some(TrustDialog {
-                    kind: TrustKind::FirstContact { .. },
-                    ..
-                }) => vec![Effect::AnswerTrust {
-                    accept: false,
-                    remember: false,
-                }],
-                _ => Vec::new(),
-            }
-        }
+        Command::ContinueJoin => join::go_on(view, sources, false),
+        Command::TrustParty(key) => trust::accept(view, sources, &key),
+        Command::CancelTrust => trust::turn_down(view),
         Command::SetRememberKey(remember) => {
-            if let Some(TrustDialog {
-                kind: TrustKind::FirstContact { remember: kept, .. },
-                ..
-            }) = &mut view.trust
-            {
-                *kept = remember;
-            }
+            trust::set_remember(view, remember);
             Vec::new()
         }
         Command::CopyFingerprint => sources
@@ -1648,18 +1398,7 @@ pub fn route(
             .and_then(|identity| identity.fingerprint.as_ref())
             .map(|fingerprint| copy(fingerprint.to_string(), msg::copied_fingerprint()))
             .unwrap_or_default(),
-        Command::CopyPartyKey => match &view.trust {
-            Some(TrustDialog {
-                kind: TrustKind::FirstContact { fingerprint, .. },
-                ..
-            }) => copy(fingerprint.clone(), msg::copied_party_key()),
-            Some(TrustDialog {
-                kind:
-                    TrustKind::KeyChanged { presented, .. } | TrustKind::NewKeyInCode { named: presented, .. },
-                ..
-            }) => copy(presented.clone(), msg::copied_party_key()),
-            None => Vec::new(),
-        },
+        Command::CopyPartyKey => trust::copy_key(view),
         Command::ShowPartySettings(page) => show_party_settings(view, sources, page),
         Command::ClosePartySettings => {
             view.party_settings = None;
@@ -1714,9 +1453,19 @@ pub fn route(
 #[cfg(test)]
 mod chat_tests;
 #[cfg(test)]
+mod code_tests;
+#[cfg(test)]
 mod devices_tests;
 #[cfg(test)]
+mod first_run_tests;
+#[cfg(test)]
 mod history_tests;
+#[cfg(test)]
+mod interruption_tests;
+#[cfg(test)]
+mod join_tests;
+#[cfg(test)]
+mod joined_tests;
 #[cfg(test)]
 mod kept_tests;
 #[cfg(test)]
@@ -1728,11 +1477,17 @@ mod key_tests;
 #[cfg(test)]
 mod lookup_tests;
 #[cfg(test)]
+mod middle_tests;
+#[cfg(test)]
 mod pictures_tests;
 #[cfg(test)]
 mod rooms_tests;
 #[cfg(test)]
+mod secret_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod trust_tests;
 #[cfg(test)]
 mod updates_tests;
 #[cfg(test)]

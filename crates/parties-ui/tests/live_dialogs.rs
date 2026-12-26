@@ -8,8 +8,10 @@
 
 mod live_support;
 
+use std::sync::Arc;
+
 use live_support::{
-    GENERAL, LOBBY, Live, ME, Peer, TestServer, channel, member, phrase_of, snapshot,
+    GENERAL, LOBBY, Live, ME, Peer, Setup, TestServer, channel, member, phrase_of, snapshot,
 };
 use parties_perm::Permissions;
 use parties_proto::v2::client_frame::Body;
@@ -17,6 +19,7 @@ use parties_proto::v2::response::Payload;
 use parties_proto::v2::{self, ChannelKind, event};
 use parties_ui::Command;
 use parties_ui::commands::AdminCommand;
+use parties_ui::live::{ChooseFiles, Clipboard, LiveOptions};
 use parties_ui::model::{
     AdminChannel, ChannelId, JoinPolicy, KeyDialog, ListField, PartyId, PartySettingsPage,
     PickPurpose, Prompt, RoleId, RoomId, SettingsPage, UserId, View,
@@ -58,6 +61,29 @@ fn party_of(live: &Live) -> PartyId {
     match live.state().switcher.view {
         View::Party(party) => party,
         other => panic!("the window is on {other:?}, not on a party"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_window_knows_what_its_shell_can_do() {
+    let can = |live: &Live| {
+        let model = &live.model;
+        [model.copies_texts(), model.picks_files(), model.notifies()]
+    };
+    assert_eq!(can(&Live::start().await), [false; 3]);
+    for only in 0..3 {
+        let live = Live::with(Setup {
+            options: LiveOptions {
+                clipboard: (only == 0).then(|| -> Clipboard { Arc::new(|_text: &str| {}) }),
+                files: (only == 1)
+                    .then(|| -> ChooseFiles { Arc::new(|_request, _chosen| Vec::new()) }),
+                notifies: only == 2,
+                ..LiveOptions::default()
+            },
+            ..Setup::default()
+        })
+        .await;
+        assert_eq!(can(&live), [0, 1, 2].map(|ability| ability == only));
     }
 }
 

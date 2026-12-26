@@ -38,6 +38,21 @@ pub struct PictureViewer {
     pub full: FullPicture,
     /// How far saving the file to this device got.
     pub download: Transfer,
+    /// Every picture of the message in its order, the one that is looked at
+    /// among them: a window that turns pages draws the ones beside it too.
+    pub pages: Vec<PicturePage>,
+}
+
+/// One picture of the message in the viewer, as it stands before it is
+/// looked at.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PicturePage {
+    pub attachment: u64,
+    pub name: String,
+    /// The small copy the message shows.
+    pub preview: Option<Picture>,
+    /// As [`PictureViewer::pixels`], as far as the message says.
+    pub pixels: Option<(u32, u32)>,
 }
 
 /// How far the full picture is.
@@ -117,6 +132,7 @@ impl PictureViewer {
             pixels: None,
             full: FullPicture::Coming(0),
             download: *download,
+            pages: pictures.iter().filter_map(PicturePage::of).collect(),
         })
     }
 
@@ -126,6 +142,24 @@ impl PictureViewer {
             PictureStep::Previous => self.place > 0,
             PictureStep::Next => self.place + 1 < self.count,
         }
+    }
+}
+
+impl PicturePage {
+    /// `None` for a file that is not drawn as a picture.
+    fn of(file: &Attachment) -> Option<Self> {
+        let Attachment::Image {
+            id, name, picture, ..
+        } = file
+        else {
+            return None;
+        };
+        Some(Self {
+            attachment: *id,
+            name: name.clone(),
+            preview: picture.clone(),
+            pixels: None,
+        })
     }
 }
 
@@ -282,6 +316,8 @@ mod tests {
         );
         assert_eq!((viewer.place, viewer.count), (1, 3));
         assert_eq!(viewer.download, Transfer::Running(40));
+        let pages = viewer.pages.iter().map(|page| page.attachment);
+        assert_eq!(pages.collect::<Vec<_>>(), [10, 12, 13]);
         assert_eq!(viewer.full, FullPicture::Coming(0));
         assert!(viewer.can_step(PictureStep::Previous) && viewer.can_step(PictureStep::Next));
 

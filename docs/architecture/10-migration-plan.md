@@ -74,7 +74,7 @@ are people for it.
 | **lurq groundwork** | Prototype the gaps listed in [08](08-client-design.md) section 6.1: external-texture import on a shared device, and the iOS shell |
 | **Codec wrappers** | `parties-nvcodec` and `parties-amf` started: bindings, loaders, first encode and decode sessions |
 | **GPU interop spike** | Zero-copy import of decoder output into `wgpu` on DX12 and Metal |
-| **iOS audio spike** | Rust static library in an Xcode host: voice-processing I/O, Opus loopback, background audio |
+| **iOS audio spike** | A Rust program in a bundle: voice-processing I/O, Opus loopback, background audio |
 | **Passkey spike** | Create a passkey with the PRF extension on Windows, macOS and iOS, unlock it on a second device and over the cross-device route, and compare the derived fingerprints ([13](13-profiles-access-and-hardware-keys.md) section 7.7) |
 
 Exit: decisions D-02 and D-16 are made with evidence; lurq shows a decoder
@@ -155,9 +155,11 @@ gap; every action appears in the audit log.
 
 ### Phase 6 — iOS (L)
 
-Scope: the Xcode host, audio session, voice processing and CallKit, the
+Scope: the application, audio session, voice processing and CallKit, the
 mobile layout, video receive with the grid, camera publishing, chat and
 attachments, local notifications, the TestFlight pipeline.
+
+The survey, the steps and the open questions are in [18](18-ios-client.md).
 
 Exit: a TestFlight build; an hour of background voice without a drop; the
 App Store review checklist is satisfied.
@@ -190,7 +192,7 @@ Exit: the launch checklist in section 8.
 | `client/settings` | `parties-store` | 2 | Rewrite; nothing imported |
 | Models, `document_router`, `rml_binding`, `client/ui/*` | `parties-ui` (lurq) | 2–5 | Re-author to the redesign in `design.pen` |
 | `client/src/windows/*`, `macos/*` | `parties-video`, `parties-desktop` | 2–3 | Rewrite on OS bindings |
-| `client/src/ios/*` | `parties-ios` | 6 | Rewrite; Swift host |
+| `client/src/ios/*` | `parties-ios` | 6 | Rewrite; no Swift |
 | DX12 and Metal renderers, `video_element` | lurq renderers with texture import, `parties-ui` | 3 | Replace |
 | `encdec/*` | `parties-nvcodec`, `parties-amf`, `parties-encdec` | 0–3 | Wrappers first, then a faithful port with its tests |
 | `designer/` | Fixtures, lurq screenshots, DevTools and MCP server | 2 | Replace |
@@ -237,7 +239,7 @@ the join code its operator gives them.
 | ID | Risk | Mitigation |
 |---|---|---|
 | R-01 | The new QUIC stack behaves differently under congestion (controller, pacing, datagram scheduling); the MsQuic tuning does not transfer | Transport spike with the existing impairment scenarios as the bar; custom congestion controller; `parties-transport` isolates the stack so the official MsQuic bindings remain a fallback |
-| R-02 | lurq lacks accessibility today; its iOS shell (in 0.85) is not tried by us | Treated as scheduled work, not as a risk to watch: prototypes in Phase 0, the checklist in [08](08-client-design.md) section 6.1, and an owner for each item (question Q3) |
+| R-02 | lurq lacks accessibility today; its iOS shell (in 0.85) is tried in the simulator only | Treated as scheduled work, not as a risk to watch: prototypes in Phase 0, the checklist in [08](08-client-design.md) section 6.1, and an owner for each item (question Q3) |
 | R-03 | The AMF and NVIDIA wrappers and the port take longer than planned | Start them in Phase 0; Media Foundation and VideoToolbox backends cover every supported GPU meanwhile, so the video phase can be dogfooded before the vendor paths land |
 | R-04 | Zero-copy display is not achievable on one backend | Phase 0 prototype; a single GPU-side copy is the only accepted fallback, recorded as an exception to [02](02-target-architecture.md) section 10. That is what Windows does |
 | R-05 | Parity scope grows without bound | Launch scope is the fixed list in [09](09-feature-parity.md) section 11; everything else is after launch |

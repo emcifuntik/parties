@@ -107,6 +107,14 @@ pasted-picture-unusable = Nothing could be made of the picture. Save it as a fil
 pasted-picture-name = Screenshot { $date } at { $time }.png
 
 the-file-not-saved = The file was not saved.
+
+# More files were chosen than the message takes.
+# $count (Number) - how many of them it took
+files-left-out = { $count ->
+    [one] A message takes ten files at most. Only the first one was taken.
+   *[other] A message takes ten files at most. Only the first { $count } were taken.
+}
+
 file-saved = File saved
 message-copied = Message copied
 link-copied = Link copied

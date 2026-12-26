@@ -102,7 +102,6 @@ use lurq::{
         ctx::{Ctx, Interval, Timeout},
         events::MouseButton,
         profiler::{RecordingOptions, SampleData},
-        window::WindowHandle,
         winit_shell::WinitWindow,
     },
     node::Element,
@@ -121,12 +120,12 @@ use parties_ui::{
 #[path = "glass_shell/open.rs"]
 mod open;
 
-/// The earliest moment of a capture: the window has been shown and laid out.
-const CAPTURE_AFTER: Duration = Duration::from_millis(700);
-/// How long the frames that show the decoded pictures get before the capture.
-const CAPTURE_SETTLE: Duration = Duration::from_millis(400);
-/// How often the harness checks where the capture stands.
-const CAPTURE_POLL: Duration = Duration::from_millis(100);
+/// Shared with the example of the phone.
+#[path = "shared/capture.rs"]
+mod capture;
+
+use capture::{CAPTURE_AFTER, CAPTURE_POLL, CAPTURE_SETTLE, Capture, WindowSlot, center};
+
 /// How often `--exercise` sends a command.
 const EXERCISE_EVERY: Duration = Duration::from_millis(250);
 /// How fast `--sweep` moves the pointer, in logical pixels a second: a quick
@@ -146,44 +145,6 @@ struct HarnessProps {
     pop_out: bool,
     /// Where a recording finds the window, to ask it for its frames.
     window: Option<WindowSlot>,
-}
-
-/// The window of the harness, for what runs outside its components: the
-/// recorder asks it for frames from the loop's tick.
-#[derive(Clone, Default)]
-struct WindowSlot(Arc<Mutex<Option<WindowHandle>>>);
-
-impl PartialEq for WindowSlot {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl WindowSlot {
-    fn get(&self) -> Option<WindowHandle> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
-
-    fn set(&self, window: WindowHandle) {
-        *self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(window);
-    }
-}
-
-/// Where a `--capture` run stands.
-#[derive(Clone, Copy)]
-enum CaptureStage {
-    /// Waiting for the first frames and for the pictures to decode.
-    Settling,
-    /// Every picture is decoded; waiting for the frames that show them.
-    Decoded(Instant),
-    /// The capture was requested; waiting for the file.
-    Requested,
 }
 
 /// Wraps the shell with what a run without a human needs: a capture of the
@@ -207,38 +168,18 @@ impl Component for Harness {
         }
 
         if let Some(path) = props.capture {
-            // Pictures decode on worker threads. Capture once none is
-            // pending and the frames that show them have been drawn, then
-            // close when the file is there.
+            // Taken once the window is drawn; it closes when the file is there.
             let window = ctx.window();
             // The window opens without the keyboard, and lets go of a key
             // that `--open updates-held` holds: it is held again then.
             let (model, held) = (props.model.clone(), props.model.features_key_held());
-            let started = Instant::now();
-            let stage = Mutex::new(CaptureStage::Settling);
+            let capture = Mutex::new(Capture::new(path));
             let poll = ctx.create_interval(CAPTURE_POLL, move || {
-                let mut stage = stage
+                let mut capture = capture
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                match *stage {
-                    CaptureStage::Settling => {
-                        let decoded = lurq::images::wait_for_decoded_images(Duration::ZERO);
-                        if decoded && started.elapsed() >= CAPTURE_AFTER {
-                            model.hold_features_key(held);
-                            *stage = CaptureStage::Decoded(Instant::now());
-                        }
-                    }
-                    CaptureStage::Decoded(at) => {
-                        if at.elapsed() >= CAPTURE_SETTLE {
-                            window.screenshot(path.clone());
-                            *stage = CaptureStage::Requested;
-                        }
-                    }
-                    CaptureStage::Requested => {
-                        if std::fs::metadata(&path).is_ok_and(|file| file.len() > 0) {
-                            window.close();
-                        }
-                    }
+                if capture.poll(&window, || model.hold_features_key(held)) {
+                    window.close();
                 }
             });
             poll.start();
@@ -435,10 +376,7 @@ impl Act {
             "up" => Self::Up,
             "move" => {
                 let place = needs("x,y");
-                let parsed = place
-                    .split_once(',')
-                    .and_then(|(x, y)| Some((x.trim().parse().ok()?, y.trim().parse().ok()?)));
-                match parsed {
+                match capture::pair(&place, ',') {
                     Some((x, y)) => Self::Move(x, y),
                     None => usage("--act move takes a place: move:<x>,<y>"),
                 }
@@ -565,19 +503,10 @@ impl Recorder {
     }
 
     fn center(tree: &mut Tree, id: &str) -> (f32, f32) {
-        let Some(bounds) = tree
-            .get_element_by_id_mut(id)
-            .and_then(|element| element.bounds())
-        else {
+        center(tree, id).unwrap_or_else(|| {
             eprintln!("--act: the window has no element with the id {id}");
             std::process::exit(1);
-        };
-        // The tree takes the pointer in physical pixels.
-        let scale = tree.scale_factor();
-        (
-            (bounds.x + bounds.width / 2.0) * scale,
-            (bounds.y + bounds.height / 2.0) * scale,
-        )
+        })
     }
 
     fn run(&mut self, tree: &mut Tree, act: &Act) {
@@ -693,7 +622,7 @@ impl Recorder {
                         None => window.screenshot(path),
                     }
                     self.stage = RecordStage::Shooting(frame, true);
-                } else if std::fs::metadata(&path).is_ok_and(|file| file.len() > 0) {
+                } else if capture::is_written(&path) {
                     self.stage = if frame + 1 < self.recording.frames {
                         RecordStage::Shooting(frame + 1, false)
                     } else {
@@ -1022,10 +951,7 @@ fn parse_options() -> Options {
             }
             "--profile" => options.profile = true,
             "--position" => {
-                let text = value("--position");
-                options.position = text
-                    .split_once(',')
-                    .and_then(|(x, y)| Some((x.trim().parse().ok()?, y.trim().parse().ok()?)))
+                options.position = capture::pair(&value("--position"), ',')
                     .or_else(|| usage("--position takes <x>,<y>"));
             }
             "--seconds" => {
@@ -1038,10 +964,7 @@ fn parse_options() -> Options {
             "--sweep" => options.sweep = true,
             "--no-blur" => options.backdrop_blur = false,
             "--size" => {
-                let size = value("--size");
-                options.size = size
-                    .split_once('x')
-                    .and_then(|(width, height)| Some((width.parse().ok()?, height.parse().ok()?)))
+                options.size = capture::pair(&value("--size"), 'x')
                     .or_else(|| usage("--size takes <width>x<height>, for example 1020x640"));
             }
             other => usage(&format!("unknown option {other}")),
@@ -1132,10 +1055,6 @@ fn main() {
         open::open_at_start(&model, open);
     }
 
-    if let Some(path) = &options.capture {
-        // The harness waits for this file to appear.
-        let _ = std::fs::remove_file(path);
-    }
     let recording = options.record.as_ref().map(|dir| {
         // The recorder waits for each frame's file to appear.
         let _ = std::fs::remove_dir_all(dir);

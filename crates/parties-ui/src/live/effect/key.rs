@@ -5,7 +5,7 @@
 //! the request and begins another, and must not be taken for the other's.
 
 use crate::live::authenticator::KeyFailure;
-use crate::model::{KeyKind, KeyStep, PartyLinkLine};
+use crate::model::{KeyKind, KeyStep, PartyLinkLine, Secret};
 
 /// One request to a key, from the press that began it to its end. A later
 /// request has a higher id, and there is one at a time: what was said of a
@@ -57,14 +57,14 @@ pub enum KeyOutcome {
     /// key. `words`: the recovery phrase of a key in a passkey, which the
     /// passkey just gave and the user writes down next; `None` for a
     /// hardware key, whose key has no phrase (doc 13, 6.7).
-    Created { words: Option<Vec<String>> },
+    Created { words: Option<Secret<Vec<String>>> },
     /// The identity is back, or unlocked.
     Restored,
     /// One more key of the identity is stored: its id, and the parties it
     /// is about to be linked to.
     Added { key: u32, links: Vec<PartyLinkLine> },
     /// The words of the recovery phrase.
-    Words(Vec<String>),
+    Words(Secret<Vec<String>>),
     /// The key did not do what it was asked for.
     Failed(KeyFailure),
 }

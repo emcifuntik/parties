@@ -17,6 +17,8 @@
 pub struct WithoutText {
     /// Its name.
     pub name: &'static str,
+    /// How its version starts, when another of its versions has a text.
+    pub version: &'static str,
     /// The licence it is used under, one of those it declares.
     pub licence: Standard,
     /// The copyright notices.
@@ -69,6 +71,7 @@ impl Standard {
 const fn without(name: &'static str, licence: Standard, copyright: &'static str) -> WithoutText {
     WithoutText {
         name,
+        version: "",
         licence,
         copyright,
     }
@@ -83,9 +86,17 @@ const OBJC2: &str = "Copyright 2026 Mads Marquart";
 /// The older versions of these name another author first.
 const OBJC2_CORE: &str = "Copyright Steven Sheldon\nCopyright 2026 Mads Marquart";
 
+/// The crates for the NDK, whose archives name their authors and no copyright.
+/// The MIT licence in the repository of `ndk` and `ndk-sys` has no copyright
+/// line either (seen on 2026-12-26). So the other one is taken, which asks for
+/// no notice.
+const RUST_MOBILE: &str = "Copyright The Rust Mobile contributors";
+const RUST_WINDOWING: &str = "Copyright The Rust Windowing contributors";
+
 const TRACT: &str = "Copyright Mathieu Poumeyrol and Louis Chouraki";
 
-/// The crates without a licence text. Looked up on 2026-12-22.
+/// The crates without a licence text. Looked up on 2026-12-22; those for Android
+/// on 2026-12-26, in the archives alone.
 pub const WITHOUT_TEXT: &[WithoutText] = &[
     // Its COPYING has the notice, and only names the licences.
     without(
@@ -126,6 +137,15 @@ pub const WITHOUT_TEXT: &[WithoutText] = &[
         Standard::Apache2,
         "Copyright Kekoa Riggin and Zibi Braniecki",
     ),
+    // The licence file that its version 0.21 holds.
+    WithoutText {
+        version: "0.22.",
+        ..without(
+            "jni",
+            Standard::Mit,
+            "Copyright (c) 2016 Prevoty, Inc. and jni-rs contributors",
+        )
+    },
     without("lurq", Standard::Mit, "Copyright (c) 2026 ivanzaida"),
     without("lyon", Standard::Mit, LYON),
     without("lyon_algorithms", Standard::Mit, LYON),
@@ -133,6 +153,9 @@ pub const WITHOUT_TEXT: &[WithoutText] = &[
     without("lyon_path", Standard::Mit, LYON),
     without("lyon_tessellation", Standard::Mit, LYON),
     without("malloc_buf", Standard::Mit, "Copyright Steven Sheldon"),
+    without("ndk", Standard::Apache2, RUST_MOBILE),
+    without("ndk-context", Standard::Apache2, RUST_WINDOWING),
+    without("ndk-sys", Standard::Apache2, RUST_WINDOWING),
     // The licence file is in the repository of `nom`.
     without(
         "nom-language",
@@ -168,6 +191,12 @@ pub const WITHOUT_TEXT: &[WithoutText] = &[
         "profiling",
         Standard::Mit,
         "Copyright (c) 2020 Philip Degarmo and other contributors",
+    ),
+    // The licence file of the repository, which `rustls-platform-verifier` holds.
+    without(
+        "rustls-platform-verifier-android",
+        Standard::Mit,
+        "Copyright (c) 2022 1Password",
     ),
     // The licence file of the repository, which the other sonora crates hold.
     without(
@@ -389,6 +418,20 @@ pub const WORKS: &[Work] = &[
         licence: "MIT",
         text: WorkText::Standard(Standard::Mit, "Copyright (c) 2023 Phosphor Icons"),
         url: "https://phosphoricons.com",
+        purl: None,
+    },
+    // Its LICENSE says which folder this is, and that it has this licence alone.
+    Work {
+        inside: "android-activity",
+        name: "GameActivity and GameTextInput (C++, with the native app glue)",
+        version: Some(VersionLine {
+            file: "README.md",
+            before: "`androidx.games:games-activity:",
+            after: "`",
+        }),
+        licence: "Apache-2.0",
+        text: WorkText::Files(&["LICENSE-APACHE"]),
+        url: "https://android.googlesource.com/platform/frameworks/opt/gamesdk",
         purl: None,
     },
     Work {

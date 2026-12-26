@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use parties_encdec::{Backend, Codec, CodecSet, DrawingCard, Platform, Registry};
 use parties_proto::ids::TrackId;
 use parties_video::receive::DECODE_FAILURES_BEFORE_FALLBACK;
-use parties_video::{Anew, Codecs, DrawingCardSource, ReceiveDrop, ReceiveStats};
+use parties_video::{Anew, Codecs, DrawingCardSource, ReceiveConfig, ReceiveDrop, ReceiveStats};
 use support::doubles::{DoubleCounters, RelabelledEncoderFactory, Script, ScriptedDecoderFactory};
 use support::{
     LinkConfig, Session, Shown, codecs_with, collecting_receive, h264_send, software_codecs,
@@ -63,6 +63,37 @@ fn assert_shown_well(shown: &[Shown], what: &str) {
             s.frame_seq
         );
     }
+}
+
+/// A stream of "H.265", which is OpenH264 relabelled, on the track of
+/// `receive`.
+fn start_h265(
+    made: &Arc<DoubleCounters>,
+    receive: ReceiveConfig,
+    receive_codecs: Codecs,
+) -> Session {
+    let send_codecs = codecs_with(|registry| {
+        registry
+            .register_encoder(Box::new(RelabelledEncoderFactory {
+                counters: Arc::clone(made),
+            }))
+            .expect("the backend is in the chain");
+    });
+    let mut send = h264_send(receive.track, 30, 1_500_000);
+    send.preferred_codec = Codec::H265;
+    send.allowed_codecs = CodecSet::of(Codec::H265).with(Codec::H264);
+    let link = LinkConfig::clean(u64::from(receive.track.0), 10_000);
+    Session::start(send, send_codecs, receive, receive_codecs, link, SIZE, 60)
+}
+
+/// A window that draws from the card `low` and takes the newest picture.
+fn on_a_card(track: u32, low: u32) -> ReceiveConfig {
+    let mut receive = collecting_receive(TrackId(track));
+    receive.picture_queue = 1;
+    receive.card = Some(DrawingCardSource::new(move || {
+        Some(DrawingCard::new((low, 0), true))
+    }));
+    receive
 }
 
 fn finish(session: Session, what: &str) -> (ReceiveStats, Vec<Shown>) {
@@ -164,29 +195,11 @@ fn a_software_decoder_is_never_left_out() {
 
 #[test]
 fn an_h265_stream_no_decoder_takes_is_undecodable_until_the_codec_changes() {
-    // The sender's "H.265" is OpenH264 relabelled; the receiver has the
-    // software decoders only, and none of them takes H.265: the machine
-    // whose hardware decoder went away.
+    // The receiver has the software decoders only, and none of them takes
+    // H.265: the machine whose hardware decoder went away.
     let made = Arc::new(DoubleCounters::default());
-    let send_codecs = codecs_with(|registry| {
-        registry
-            .register_encoder(Box::new(RelabelledEncoderFactory {
-                counters: Arc::clone(&made),
-            }))
-            .expect("the backend is in the chain");
-    });
-    let mut send = h264_send(TrackId(35), 30, 1_500_000);
-    send.preferred_codec = Codec::H265;
-    send.allowed_codecs = CodecSet::of(Codec::H265).with(Codec::H264);
-    let mut session = Session::start(
-        send,
-        send_codecs,
-        collecting_receive(TrackId(35)),
-        software_codecs(),
-        LinkConfig::clean(35, 10_000),
-        SIZE,
-        60,
-    );
+    let receive = collecting_receive(TrackId(35));
+    let mut session = start_h265(&made, receive, software_codecs());
     let end = Instant::now() + LIMIT;
     let refused = |receive: &ReceiveStats| {
         receive.frames_received > 0 && receive.drops.get(ReceiveDrop::NoDecoder) > 0
@@ -315,4 +328,55 @@ fn what_draws_has_the_decoder_made_anew_at_a_keyframe() {
     assert_eq!(receive.decode_failures, 0);
     assert_eq!(receive.drops.get(ReceiveDrop::NoDecoder), 0);
     assert_shown_well(&shown, "made anew");
+}
+
+/// Nothing but the card is wrong: the same decoder is made again without it,
+/// which counts for H.265, that has no other here.
+#[test]
+fn a_decoder_that_cannot_leave_its_pictures_on_the_card_is_made_again_without_it() {
+    let (codecs, counters) = with_double(Backend::Nvdec, Script::NotOnTheCard);
+    let mut session = start_h265(&Arc::default(), on_a_card(37, 1), codecs);
+    assert!(session.run_until(LIMIT, |shown| shown.len() >= 30));
+    let card = Some(DrawingCard::new((1, 0), true));
+    assert_eq!(counters.cards(), [card, None], "made again once");
+    // The stream goes on in memory, whatever a decoder is made for.
+    session.set_source_size(256, 144);
+    assert!(session.run_until(LIMIT, |shown| {
+        shown.iter().any(|s| (s.width, s.height) == (256, 144))
+    }));
+    let (receive, shown) = finish(session, "not on the card");
+
+    assert_eq!(counters.cards(), [card, None, None]);
+    assert_eq!(counters.failures(), 1);
+    assert_eq!(receive.decode_failures, 0, "no failure of the backend");
+    assert_eq!(receive.decoders_excluded, 0);
+    assert_eq!(receive.undecodable, None);
+    let decoder = receive.decoder.map(|d| (d.backend, d.codec));
+    assert_eq!(decoder, Some((Backend::Nvdec, Codec::H265)));
+    assert_shown_well(&shown, "not on the card");
+}
+
+/// Without a card the excuse is one no more: a decoder that goes on with it
+/// gives way as any that keeps failing, and is not made for ever.
+#[test]
+fn a_decoder_that_blames_a_card_it_was_not_told_of_gives_way() {
+    let (codecs, counters) = with_double(Backend::Nvdec, Script::NeverOnACard);
+    let mut session = Session::start(
+        h264_send(TrackId(38), 30, 1_500_000),
+        software_codecs(),
+        on_a_card(38, 1),
+        codecs,
+        LinkConfig::clean(38, 10_000),
+        SIZE,
+        60,
+    );
+    assert!(session.run_until(LIMIT, |shown| shown.len() >= 30));
+    let (receive, shown) = finish(session, "blames the card");
+
+    let limit = u64::from(DECODE_FAILURES_BEFORE_FALLBACK);
+    assert_eq!(counters.created(), 1 + limit);
+    assert_eq!(receive.decode_failures, limit);
+    assert_eq!(receive.decoders_excluded, 1);
+    assert_eq!(receive.decoder.map(|d| d.backend), Some(Backend::OpenH264));
+    assert_shown_well(&shown, "blames the card");
 }

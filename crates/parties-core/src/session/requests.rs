@@ -6,8 +6,9 @@
 //! when the server said, for as long as it is wanted
 //! ([`SessionTask::is_wanted`]), and nobody hears of it unless they waited
 //! all their time. This is the one place that knows `RATE_LIMITED`; the
-//! exception is the slow mode of a channel, which is a rule of the channel
-//! and not of the connection: the user is told how long it takes.
+//! exceptions are the slow mode of a channel, which is a rule of the channel
+//! and not of the connection, and a message a server refuses again and
+//! again: the user is told how long it takes.
 //!
 //! # From room to room
 //!
@@ -35,7 +36,7 @@ use super::wire::{
 use crate::error::RequestError;
 use crate::limits::{
     MAX_IN_FLIGHT_REQUESTS, MAX_QUEUED_BULK_REQUESTS, MAX_REQUEST_OUTBOX_BYTES,
-    VOICE_REQUEST_RESERVE,
+    MESSAGE_RATE_WAIT_MAX, VOICE_REQUEST_RESERVE,
 };
 use crate::state::texts;
 
@@ -139,6 +140,7 @@ impl SessionTask {
             Answer::Publish { attempt } => !moving && self.media.awaits_track(*attempt),
             Answer::Announce => !moving && self.is_own_room(job.body()),
             Answer::UploadBegin { id, attempt } => self.upload_waits(*id, *attempt),
+            Answer::ChatSend { channel_id, key } => self.chat.awaits(*channel_id, *key),
             Answer::VideoGiveBack { again, .. } => !self.video.carry_overtaken(again),
             answer => self.video_waits(answer),
         }
@@ -247,7 +249,12 @@ impl SessionTask {
         retry_after: Duration,
         now: Instant,
     ) -> Option<Entry<Job>> {
-        if self.is_slow_mode(&entry.job) {
+        if self.is_slow_mode(&entry.job, retry_after) {
+            return Some(entry);
+        }
+        if let Answer::ChatSend { channel_id, key } = entry.job.answer
+            && !self.chat_put_off(channel_id, key)
+        {
             return Some(entry);
         }
         let class = entry.job.class();
@@ -266,17 +273,17 @@ impl SessionTask {
         None
     }
 
-    /// Whether slow mode binds the user in the channel of a message: the
-    /// wait the server names is taken for that of the channel then. The
-    /// server says the same for the rate of the class, and nothing in its
-    /// answer tells the two apart; who is not bound can only have met the
-    /// rate.
-    fn is_slow_mode(&self, job: &Job) -> bool {
+    /// Whether a message met the slow mode of its channel. The server says
+    /// the same for the rate of the class, and nothing in its answer names
+    /// the one or the other: who is not bound can only have met the rate,
+    /// and for who is, the wait decides.
+    fn is_slow_mode(&self, job: &Job, retry_after: Duration) -> bool {
         let Answer::ChatSend { channel_id, .. } = job.answer else {
             return false;
         };
         let channel = self.state.channels.get(channel_id);
-        channel.is_some_and(|channel| channel.slow_mode_seconds > 0)
+        retry_after > MESSAGE_RATE_WAIT_MAX
+            && channel.is_some_and(|channel| channel.slow_mode_seconds > 0)
             && !self.may(channel_id, Permissions::BYPASS_SLOW_MODE)
     }
 

@@ -3,7 +3,7 @@
 //!
 //! A keystore is a small map from an entry name to secret bytes, kept by the
 //! operating system and protected by the user's sign-in: Windows Credential
-//! Manager, later the Keychain of macOS and iOS. The client database never
+//! Manager, the Keychain on macOS and iOS. The client database never
 //! holds what goes in here.
 //!
 //! | Implementation | Keeps secrets | Used by |
@@ -37,6 +37,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use zeroize::Zeroizing;
 
 use crate::limits::{MAX_ENTRY_NAME_LEN, MAX_SECRET_LEN};
+
+#[cfg(target_os = "android")]
+mod android;
 
 /// The service name under which the client keeps its entries in the
 /// operating system's credential store.
@@ -316,11 +319,23 @@ impl fmt::Debug for MemoryKeystore {
 /// |---|---|---|
 /// | Windows | Credential Manager: a generic credential per entry, named `<service>:<entry>`, kept on this machine (it does not roam with the profile) and encrypted by Windows for the signed-in user | Implemented |
 /// | macOS | The login keychain of the signed-in user: a generic password per entry, with the service and the entry as its service and account. It stays on this machine (iCloud does not carry that keychain), and another program is let in only when the user agrees | Implemented |
-/// | iOS | Keychain | Not yet: [`OsKeystore::open`] answers [`KeystoreError::Unsupported`] |
+/// | Android | A file of the application's own preferences, `shared_prefs/keyring-Parties.xml`. It has the name of an entry in the clear and its secret sealed with AES-GCM, under a key that Android's Keystore makes and does not hand out. The key asks for no unlock by the user | Implemented |
+/// | iOS | The Keychain: a generic password per entry, with the service and the entry as its service and account, in the application's own access group. It can be read once the user has unlocked the device after a start, also while the screen is locked later, and it stays on this device. The program must be signed with an application identifier | Implemented |
 /// | Others | | [`KeystoreError::Unsupported`] |
 ///
 /// What is held ([`Keystore::hold`]) never reaches the credential store: it
 /// lives in this value.
+///
+/// On Android an entry can be read behind a locked screen, which a client
+/// that reconnects there needs, as soon as the phone was unlocked once after
+/// it started: before that the system keeps the file itself closed. The key
+/// does not leave the device, so a copy of the file is of no use on another
+/// one: with entries in the file and no key to them, [`OsKeystore::open`]
+/// fails. A file the system could not write is not reported: the library
+/// drops that answer, and the entry is gone in the next run. When it is the
+/// very first write that fails, the next run finds a key without the file's
+/// configuration, and every `open` fails until the application's data is
+/// cleared.
 ///
 /// `Debug` shows the service name only.
 pub struct OsKeystore {
@@ -338,6 +353,11 @@ impl OsKeystore {
     /// [`KeystoreError::EntryName`] if `service` is not a valid name (the
     /// rule of [`check_entry_name`]), [`KeystoreError::Unsupported`] on a
     /// platform without an implementation, or what the platform reports.
+    ///
+    /// # Panics
+    ///
+    /// On Android in a process without an activity, such as a program
+    /// started through `adb`: the library has no way to Java there.
     pub fn open(service: &str) -> Result<Self, KeystoreError> {
         check_entry_name(service)?;
         Ok(Self {
@@ -381,17 +401,22 @@ impl fmt::Debug for OsKeystore {
     }
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "ios", target_os = "android"))]
 mod platform {
-    //! Windows Credential Manager and the login keychain of macOS, through
-    //! the keyring project.
+    //! Windows Credential Manager, the login keychain of macOS, the
+    //! Keychain of iOS and the sealed file of Android, through the keyring
+    //! project.
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "ios"))]
     use std::collections::HashMap;
     use std::sync::Arc;
 
+    #[cfg(target_os = "android")]
+    use super::android::{Store, open_store};
     #[cfg(target_os = "macos")]
     use apple_native_keyring_store::keychain::Store;
+    #[cfg(target_os = "ios")]
+    use apple_native_keyring_store::protected::Store;
 
     use keyring_core::api::CredentialStoreApi as _;
     use keyring_core::{Entry, Error};
@@ -408,8 +433,10 @@ mod platform {
 
     impl Inner {
         pub(super) fn open(service: &str) -> Result<Self, KeystoreError> {
+            #[cfg(not(target_os = "android"))]
+            let open_store = Store::new;
             Ok(Self {
-                store: Store::new().map_err(convert)?,
+                store: open_store().map_err(convert)?,
                 service: service.to_owned(),
             })
         }
@@ -419,10 +446,25 @@ mod platform {
         }
 
         /// The credential of an entry. Nothing is read or written yet.
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "android"))]
         fn entry(&self, entry: &str) -> Result<Entry, KeystoreError> {
             self.store
                 .build(&self.service, entry, None)
+                .map_err(convert)
+        }
+
+        /// The credential of an entry. Nothing is read or written yet.
+        #[cfg(target_os = "ios")]
+        fn entry(&self, entry: &str) -> Result<Entry, KeystoreError> {
+            // Every reconnect reads the key again, also behind a locked
+            // screen while the user is in a voice room. The default,
+            // `when-unlocked`, is for reading while the screen is unlocked
+            // only. `this-device-only` keeps the key out of what a backup
+            // brings to another device.
+            let modifiers =
+                HashMap::from([("access-policy", "after-first-unlock-this-device-only")]);
+            self.store
+                .build(&self.service, entry, Some(&modifiers))
                 .map_err(convert)
         }
 
@@ -491,9 +533,29 @@ mod platform {
             _ => KeystoreError::Platform("unknown failure".to_owned()),
         }
     }
+
+    #[cfg(all(test, target_os = "ios"))]
+    mod tests {
+        use apple_native_keyring_store::protected::{AccessPolicy, Cred};
+
+        use super::Inner;
+
+        #[test]
+        fn an_entry_asks_for_access_after_the_first_unlock_on_this_device_only() {
+            let keystore = Inner::open("parties-store-test").expect("the store");
+            let entry = keystore.entry("an-entry").expect("the entry");
+            let credential: &Cred = entry.as_any().downcast_ref().expect("a protected item");
+            assert_eq!(
+                credential.access_policy,
+                AccessPolicy::AfterFirstUnlockThisDeviceOnly
+            );
+            assert!(!credential.cloud_synchronize);
+            assert_eq!(credential.access_group, None);
+        }
+    }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "ios", target_os = "android")))]
 mod platform {
     //! No credential store yet: the type has no value, so a keystore cannot
     //! be opened and nothing below is ever reached.

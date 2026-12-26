@@ -43,10 +43,7 @@ use super::{
 };
 use crate::{
     commands::Command,
-    model::{
-        Avatar, IdentityCard, PartyCard, PartyIcon, PartyId, PartyLink, RoomPreview, SelfState,
-        View,
-    },
+    model::{Avatar, IdentityCard, PartyCard, PartyId, PartyLink, RoomPreview, SelfState, View},
     msg,
     theme::{
         Animated, Surface, TextRole, Tokens,
@@ -316,15 +313,6 @@ impl Component for Home {
     }
 }
 
-const fn party_icon(icon: PartyIcon) -> Icon {
-    match icon {
-        PartyIcon::Moon => Icon::PartyMoon,
-        PartyIcon::Film => Icon::PartyFilm,
-        PartyIcon::Shield => Icon::PartyShield,
-        PartyIcon::Server => Icon::PartyServer,
-    }
-}
-
 /// A pill button at the end of a party row.
 fn row_button(
     tokens: &Tokens,
@@ -393,7 +381,7 @@ fn party_row(
             party_picture(picture, TILE, tile_surface.radius)
                 .id(format!("party-picture-{}", party.id.0)),
         ),
-        None => tile.child(icon(party_icon(party.icon), 20.0, tile_icon)),
+        None => tile.child(icon(Icon::of_party(party.icon), 20.0, tile_icon)),
     };
 
     let name_color = if offline {
@@ -591,37 +579,26 @@ fn party_menu(tokens: &Tokens, model: &ShellModel, party: PartyId) -> Stack {
         .height(MENU_PADDING * 2.0 + MENU_ROW)
 }
 
+/// The colour of the dot that says how the client stands with a party.
+pub(super) const fn link_color(tokens: &Tokens, link: &PartyLink) -> Color {
+    match link {
+        PartyLink::Connected { .. } | PartyLink::Reachable { .. } => tokens.online,
+        PartyLink::Offline { .. } => tokens.text_faint,
+        PartyLink::OtherServer => tokens.do_not_disturb,
+        PartyLink::Reconnecting { .. } => tokens.idle,
+    }
+}
+
 /// The state column of a party row: a dot, the state and one detail.
 fn link_state(tokens: &Tokens, party: &PartyCard) -> Row {
-    let (dot, state, state_color, detail) = match &party.link {
-        PartyLink::Connected {
-            online,
-            capacity,
-            latency_ms,
-        } => (
-            tokens.online,
-            msg::home_members_online(online, capacity),
-            tokens.text,
-            msg::common_milliseconds(latency_ms),
-        ),
-        // What the party answered to the server query: it may keep its
-        // numbers to its members, and it may have no limit.
-        PartyLink::Reachable {
-            online,
-            capacity,
-            latency_ms,
-        } => (
-            tokens.online,
-            match (online, capacity) {
-                (Some(online), 0) => msg::home_online_count(online),
-                (Some(online), capacity) => msg::home_members_online(online, capacity),
-                (None, _) => msg::home_party_online().to_owned(),
-            },
+    let dot = link_color(tokens, &party.link);
+    let (state, state_color, detail) = match &party.link {
+        PartyLink::Connected { latency_ms, .. } | PartyLink::Reachable { latency_ms, .. } => (
+            party.link.attendance().unwrap_or_default(),
             tokens.text,
             msg::common_milliseconds(latency_ms),
         ),
         PartyLink::Offline { last_seen } => (
-            tokens.text_faint,
             msg::home_party_offline().to_owned(),
             tokens.text_secondary,
             msg::home_last_seen(last_seen),
@@ -629,13 +606,11 @@ fn link_state(tokens: &Tokens, party: &PartyCard) -> Row {
         // Somebody answers there, and not the party: no count, no time,
         // nothing of what was answered.
         PartyLink::OtherServer => (
-            tokens.do_not_disturb,
             msg::home_different_server().to_owned(),
             tokens.danger_label,
             msg::home_another_key().to_owned(),
         ),
         PartyLink::Reconnecting { attempt } => (
-            tokens.idle,
             msg::home_reconnecting().to_owned(),
             tokens.text,
             msg::home_attempt(attempt),

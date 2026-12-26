@@ -1,0 +1,109 @@
+//! The bridge to `CallAudio.java`, which has Android's `AudioManager` and
+//! the permission for the microphone.
+
+use jni::{JValue, jni_sig, jni_str};
+use parties_audio::device::DeviceError;
+use parties_audio::device::call::{
+    CallAudio, CallDevice, CallDevices, CallState, MicrophoneAccess,
+};
+
+use crate::java::{Activity, JavaError, Object, text_lines, with_java};
+use crate::{call_devices, call_state};
+
+/// What `CallAudio.microphone` answers when it is allowed, and when the
+/// question is on its way. Anything else is a refusal.
+const GRANTED: i32 = 0;
+const BEING_ASKED: i32 = 1;
+
+/// The object of `CallAudio.java` that belongs to the activity.
+#[derive(Clone)]
+pub struct PhoneCallAudio(Object);
+
+impl PhoneCallAudio {
+    /// The one of this activity.
+    ///
+    /// # Errors
+    ///
+    /// Java is not there or refused.
+    pub fn of(activity: &Activity) -> Result<Self, JavaError> {
+        activity
+            .owned(
+                jni_str!("callAudio"),
+                jni_sig!("()Lapp/parties/client/CallAudio;"),
+            )
+            .map(Self)
+    }
+}
+
+impl From<JavaError> for DeviceError {
+    fn from(error: JavaError) -> Self {
+        Self::Backend(error.to_string())
+    }
+}
+
+impl CallAudio for PhoneCallAudio {
+    fn microphone(&self) -> Result<MicrophoneAccess, DeviceError> {
+        let answer = with_java(|env| {
+            env.call_method(&*self.0, jni_str!("microphone"), jni_sig!("()I"), &[])?
+                .i()
+        })?;
+        Ok(match answer {
+            GRANTED => MicrophoneAccess::Granted,
+            BEING_ASKED => MicrophoneAccess::BeingAsked,
+            _ => MicrophoneAccess::Refused,
+        })
+    }
+
+    fn devices(&self) -> Result<CallDevices, DeviceError> {
+        let lines = with_java(|env| text_lines(env, &self.0, jni_str!("devices")))?;
+        Ok(call_devices::read(&lines))
+    }
+
+    fn state(&self) -> Result<CallState, DeviceError> {
+        let (focus, mode) = with_java(|env| {
+            let focus = env
+                .call_method(&*self.0, jni_str!("focus"), jni_sig!("()I"), &[])?
+                .i()?;
+            let mode = env
+                .call_method(&*self.0, jni_str!("mode"), jni_sig!("()I"), &[])?
+                .i()?;
+            Ok((focus, mode))
+        })?;
+        Ok(call_state::read(focus, mode))
+    }
+
+    fn begin(&self) -> Result<(), DeviceError> {
+        with_java(|env| {
+            env.call_method(&*self.0, jni_str!("begin"), jni_sig!("()V"), &[])?
+                .v()
+        })?;
+        Ok(())
+    }
+
+    fn choose(&self, device: &CallDevice) -> Result<(), DeviceError> {
+        let accepted = with_java(|env| {
+            env.call_method(
+                &*self.0,
+                jni_str!("choose"),
+                jni_sig!("(I)Z"),
+                &[JValue::Int(device.handle)],
+            )?
+            .z()
+        })?;
+        if accepted {
+            Ok(())
+        } else {
+            Err(DeviceError::NotFound(device.info().id))
+        }
+    }
+
+    fn end(&self) {
+        let ended = with_java(|env| {
+            env.call_method(&*self.0, jni_str!("end"), jni_sig!("()V"), &[])?
+                .v()
+        });
+        if let Err(error) = ended {
+            tracing::warn!(%error, "the phone was not taken out of the mode of a call");
+        }
+    }
+}

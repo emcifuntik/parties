@@ -746,7 +746,7 @@ fn the_voice_controls_act_on_the_party_that_has_the_microphone() {
     // The voice block shows the room, and says which party it is in.
     let state = project(&sources, &view, NOW);
     let room = state.me.room.clone().expect("the user's room");
-    assert_eq!(room.name, "Lobby");
+    assert_eq!((room.name.as_str(), room.party_id), ("Lobby", PartyId(2)));
     assert_eq!(room.party.as_deref(), Some("Cinema Sunday"));
     assert_eq!(state.me.place(), "In Lobby \u{b7} Cinema Sunday");
     assert_eq!(state.me.room_here(), None, "no room of Night Shift");

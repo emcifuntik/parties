@@ -3,10 +3,15 @@
 //!
 //! | Module | What it holds |
 //! |---|---|
-//! | this one | [`AudioBackend`], [`AudioStream`], the types they speak in, and [`DeviceWatcher`] |
+//! | this one | [`AudioBackend`], [`AudioStream`] and the types they speak in |
+//! | `watcher` | What changed between two lists of the devices: [`DeviceWatcher`] |
 //! | [`manager`] | Opening and switching streams with a way back when the new device fails |
 //! | [`virtual_device`] | The null device and the loopback device, for tests and for running without hardware |
-//! | [`cpal_backend`] | The real devices, through `cpal` |
+//! | [`cpal_backend`] | The real devices of a computer, through `cpal` |
+//! | `aaudio_backend` | The real devices of an Android phone, through AAudio |
+//! | `ios` | The real devices of an iPhone: the voice-processing unit and the audio session |
+//! | [`call`] | The call of a phone: its devices, its mode, when it begins, ends and is interrupted |
+//! | `callback` | What the callback of a device does with its samples |
 //! | `permission` | Whether the system lets the program hear the microphone |
 //!
 //! # The contract of a stream
@@ -30,12 +35,10 @@
 //!
 //! # Notifications
 //!
-//! `cpal` reports a lost or invalidated stream to the stream's error
-//! callback, and nothing about devices that come and go. So changes of the
-//! device list and of the default device are found by listing the devices
-//! at an interval ([`DEVICE_POLL_INTERVAL_MS`]) and comparing
-//! ([`DeviceWatcher`]). Listing is done by the thread that owns the
-//! backend, never by a callback or by the audio worker.
+//! No system tells everything about devices that come and go. So changes of the
+//! list and of the default device are found by listing the devices at an interval
+//! ([`DEVICE_POLL_INTERVAL_MS`]) and comparing ([`DeviceWatcher`]), on the
+//! thread that owns the backend, never in a callback or the audio worker.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
@@ -44,10 +47,21 @@ use thiserror::Error;
 
 use crate::ring::{SampleConsumer, SampleProducer};
 
+#[cfg(target_os = "android")]
+pub mod aaudio_backend;
+pub mod call;
+mod callback;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod cpal_backend;
+#[cfg(any(target_os = "ios", test))]
+pub mod ios;
 pub mod manager;
+#[cfg(not(target_os = "android"))]
 mod permission;
 pub mod virtual_device;
+mod watcher;
+
+pub use watcher::{DeviceEvent, DeviceWatcher};
 
 /// How long a ring between a device and the worker is, in milliseconds of
 /// sound at the rate of the device. It bounds what piles up when the other
@@ -153,17 +167,27 @@ pub enum DeviceError {
     /// microphone.
     #[error("the user was not yet asked for the microphone, or has not answered")]
     NotAnswered,
+    /// Something more important has the sound of the phone for a while.
+    #[error("the sound is interrupted by something more important")]
+    Interrupted,
+    /// The system gives the call its sound by itself, and has not done it yet.
+    #[error("the system has not given the call its sound yet")]
+    Awaited,
     /// The device or the system refused.
     #[error("the audio system refused: {0}")]
     Backend(String),
 }
 
 impl DeviceError {
-    /// The device is there, and what is missing is the word of the user:
-    /// it can come at any moment, so the device is worth trying again.
+    /// The device is there, and what is in the way can go at any moment:
+    /// the user allows it, an interruption ends, the system gives the sound. It
+    /// is worth trying again.
     #[must_use]
-    pub const fn is_permission(&self) -> bool {
-        matches!(self, Self::NotAllowed | Self::NotAnswered)
+    pub const fn may_pass(&self) -> bool {
+        matches!(
+            self,
+            Self::NotAllowed | Self::NotAnswered | Self::Interrupted | Self::Awaited
+        )
     }
 }
 
@@ -225,6 +249,24 @@ impl StreamHealth {
         self.status.store(value, Ordering::Relaxed);
     }
 
+    /// What the start of a stream says when the device may go away between
+    /// the opening and the start, as on a phone whose route moves late.
+    /// `disconnected` is what the stream knows of itself. Such a stream is
+    /// an open one that broke: it is recorded as
+    /// [`StreamStatus::Invalidated`] and its owner opens it again. Any other
+    /// failure stays one.
+    pub fn started(
+        &self,
+        result: Result<(), DeviceError>,
+        disconnected: bool,
+    ) -> Result<(), DeviceError> {
+        if result.is_err() && (disconnected || self.status() == StreamStatus::Invalidated) {
+            self.set_status(StreamStatus::Invalidated);
+            return Ok(());
+        }
+        result
+    }
+
     /// Counts an underrun or overrun of the device. Safe in a callback.
     pub fn note_xrun(&self) {
         self.xruns.fetch_add(1, Ordering::Relaxed);
@@ -244,7 +286,8 @@ pub trait AudioStream {
     /// The device the stream runs on.
     fn device(&self) -> &DeviceInfo;
 
-    /// Starts the stream. A new stream is stopped.
+    /// Starts the stream. A new stream is stopped. One whose device went
+    /// away since it was opened may start and say so in its health.
     fn start(&mut self) -> Result<(), DeviceError>;
 
     /// Stops the stream; it can be started again.
@@ -316,6 +359,13 @@ pub trait AudioBackend {
 
     /// Opens a playback stream. It is not started.
     fn open_playback(&mut self, choice: &DeviceChoice) -> Result<PlaybackStream, DeviceError>;
+
+    /// Whether the system said something since the devices of playback were last
+    /// listed that is not to wait for the next poll. Asked often, so it only
+    /// looks at what it was told.
+    fn has_news(&self) -> bool {
+        false
+    }
 }
 
 /// The size in samples of the ring of a stream: [`DEVICE_RING_MS`] at
@@ -323,91 +373,6 @@ pub trait AudioBackend {
 #[must_use]
 pub fn ring_capacity(sample_rate: u32, channels: usize) -> usize {
     (sample_rate as usize * DEVICE_RING_MS as usize / 1_000) * channels
-}
-
-/// A change of the devices of the system.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DeviceEvent {
-    /// A device appeared.
-    Added {
-        /// Its direction.
-        direction: Direction,
-        /// The device.
-        device: DeviceInfo,
-    },
-    /// A device disappeared.
-    Removed {
-        /// Its direction.
-        direction: Direction,
-        /// The device.
-        device: DeviceInfo,
-    },
-    /// The system uses another device by default, or none.
-    DefaultChanged {
-        /// The direction.
-        direction: Direction,
-        /// The new default device.
-        default: Option<DeviceId>,
-    },
-}
-
-/// Finds what changed between two listings of the devices. Pure: it is
-/// given the lists.
-#[derive(Clone, Debug, Default)]
-pub struct DeviceWatcher {
-    capture: Option<DeviceList>,
-    playback: Option<DeviceList>,
-}
-
-impl DeviceWatcher {
-    /// A watcher that has seen nothing yet.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Takes the current list of a direction and appends what changed
-    /// since the last one to `events`. The first list of a direction is the
-    /// base: it gives no events.
-    pub fn update(
-        &mut self,
-        direction: Direction,
-        list: &DeviceList,
-        events: &mut Vec<DeviceEvent>,
-    ) {
-        let known = match direction {
-            Direction::Capture => &mut self.capture,
-            Direction::Playback => &mut self.playback,
-        };
-        if let Some(previous) = known {
-            if previous == list {
-                return;
-            }
-            for device in &previous.devices {
-                if !list.contains(&device.id) {
-                    events.push(DeviceEvent::Removed {
-                        direction,
-                        device: device.clone(),
-                    });
-                }
-            }
-            for device in &list.devices {
-                if !previous.contains(&device.id) {
-                    events.push(DeviceEvent::Added {
-                        direction,
-                        device: device.clone(),
-                    });
-                }
-            }
-            if previous.default != list.default {
-                events.push(DeviceEvent::DefaultChanged {
-                    direction,
-                    default: list.default.clone(),
-                });
-            }
-        }
-        *known = Some(list.clone());
-    }
 }
 
 #[cfg(test)]
@@ -430,95 +395,20 @@ mod tests {
         assert_eq!(start_lead_frames(Some(1_024)), 3_072);
     }
 
-    fn list(devices: &[&str], default: Option<&str>) -> DeviceList {
-        DeviceList {
-            devices: devices
-                .iter()
-                .map(|id| DeviceInfo::new(*id, id.to_uppercase()))
-                .collect(),
-            default: default.map(DeviceId::new),
+    #[test]
+    fn a_stream_that_broke_before_its_start_is_open_and_broken() {
+        let refused = || Err(DeviceError::Backend("the state is wrong".to_owned()));
+        // The stream knows it, or the error callback was faster.
+        for (known, status) in [(true, StreamStatus::Ok), (false, StreamStatus::Invalidated)] {
+            let health = StreamHealth::default();
+            health.set_status(status);
+            assert_eq!(health.started(refused(), known), Ok(()));
+            assert_eq!(health.status(), StreamStatus::Invalidated);
         }
-    }
-
-    #[test]
-    fn the_first_list_is_the_base() {
-        let mut watcher = DeviceWatcher::new();
-        let mut events = Vec::new();
-        watcher.update(
-            Direction::Capture,
-            &list(&["a", "b"], Some("a")),
-            &mut events,
-        );
-        assert!(events.is_empty());
-        watcher.update(
-            Direction::Capture,
-            &list(&["a", "b"], Some("a")),
-            &mut events,
-        );
-        assert!(events.is_empty());
-    }
-
-    #[test]
-    fn devices_that_come_and_go_are_reported() {
-        let mut watcher = DeviceWatcher::new();
-        let mut events = Vec::new();
-        watcher.update(
-            Direction::Playback,
-            &list(&["a", "b"], Some("a")),
-            &mut events,
-        );
-        watcher.update(
-            Direction::Playback,
-            &list(&["b", "c"], Some("b")),
-            &mut events,
-        );
-        assert_eq!(
-            events,
-            [
-                DeviceEvent::Removed {
-                    direction: Direction::Playback,
-                    device: DeviceInfo::new("a", "A"),
-                },
-                DeviceEvent::Added {
-                    direction: Direction::Playback,
-                    device: DeviceInfo::new("c", "C"),
-                },
-                DeviceEvent::DefaultChanged {
-                    direction: Direction::Playback,
-                    default: Some(DeviceId::new("b")),
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn the_directions_are_watched_apart() {
-        let mut watcher = DeviceWatcher::new();
-        let mut events = Vec::new();
-        watcher.update(
-            Direction::Capture,
-            &list(&["mic"], Some("mic")),
-            &mut events,
-        );
-        watcher.update(
-            Direction::Playback,
-            &list(&["out"], Some("out")),
-            &mut events,
-        );
-        watcher.update(Direction::Capture, &list(&[], None), &mut events);
-        assert_eq!(
-            events,
-            [
-                DeviceEvent::Removed {
-                    direction: Direction::Capture,
-                    device: DeviceInfo::new("mic", "MIC"),
-                },
-                DeviceEvent::DefaultChanged {
-                    direction: Direction::Capture,
-                    default: None,
-                },
-            ]
-        );
+        // Any other refusal is one, and nothing opens the stream again.
+        let health = StreamHealth::default();
+        assert_eq!(health.started(refused(), false), refused());
+        assert_eq!(health.status(), StreamStatus::Ok);
     }
 
     #[test]

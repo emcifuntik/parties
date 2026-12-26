@@ -8,7 +8,7 @@ use super::{
 use crate::{
     model::{
         Attachment, Avatar, Chat, ChatItem, Delivery, FileKind, Message, MessageId, Reaction,
-        ReplyReference, ShellState, SystemLine, SystemPart, TextChannel, Transfer,
+        ReplyReference, ShellState, SystemLine, SystemPart, TextChannel, Transfer, UserId,
     },
     msg,
 };
@@ -59,9 +59,18 @@ pub fn glass_links(pictures: &Pictures) -> ShellState {
     state
 }
 
+/// Who writes in the chats of the fixture, by the number the member has in
+/// the party.
+fn author_of(name: &str) -> UserId {
+    let known = ["tuxick", "IceTroll", "Sara", "ivan", "Maks", "Maya"];
+    let place = known.iter().position(|member| *member == name);
+    UserId(place.map_or(0, |place| place as u64 + 1))
+}
+
 fn message(id: u64, author: &str, avatar: &Avatar, time: &str, text: &str) -> Message {
     Message {
         id: MessageId(id),
+        author_id: author_of(author),
         author: author.to_owned(),
         avatar: avatar.clone(),
         time: time.to_owned(),
@@ -103,6 +112,7 @@ pub(super) fn clips_chat(
         }),
         ChatItem::from(Message {
             reply_to: Some(ReplyReference {
+                message: Some(MessageId(1)),
                 author: "IceTroll".to_owned(),
                 avatar: ice_troll.clone(),
                 excerpt: scoreboard.to_owned(),
@@ -146,9 +156,11 @@ pub(super) fn clips_chat(
             )
         }),
         ChatItem::System(SystemLine {
+            // The messages took the numbers around it.
+            id: MessageId(900),
             parts: vec![
                 SystemPart::Name("Nadia".to_owned()),
-                SystemPart::Text("joined with a join code from".to_owned()),
+                SystemPart::Text(" joined with a join code from ".to_owned()),
                 SystemPart::Name("Sara".to_owned()),
             ],
             time: "19:02".to_owned(),

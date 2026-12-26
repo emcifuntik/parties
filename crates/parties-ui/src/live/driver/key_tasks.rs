@@ -18,7 +18,7 @@ use super::super::text;
 use super::key_links::Added;
 use super::keys::Request;
 use super::{Shared, set_display_name};
-use crate::model::{KeyKind, KeyStorage};
+use crate::model::{KeyKind, KeyStorage, Secret};
 use crate::msg;
 use crate::view_model::ShellModel;
 
@@ -36,8 +36,9 @@ fn not_kept(error: &StoreError) -> KeyFailure {
 }
 
 /// The words of a recovery phrase, one by one.
-fn words_of(phrase: &str) -> Vec<String> {
-    phrase.split_whitespace().map(str::to_owned).collect()
+fn words_of(phrase: &str) -> Secret<Vec<String>> {
+    let words: Vec<_> = phrase.split_whitespace().map(str::to_owned).collect();
+    words.into()
 }
 
 /// The recovery phrase of a key that is kept on this device. One of a key
@@ -45,7 +46,7 @@ fn words_of(phrase: &str) -> Vec<String> {
 pub(super) fn phrase_on_this_device(
     store: &Store,
     platform: &dyn PlatformServices,
-) -> Result<Vec<String>, String> {
+) -> Result<Secret<Vec<String>>, String> {
     let key = store
         .identity()
         .map_err(|error| text::store_error_text(&error))?

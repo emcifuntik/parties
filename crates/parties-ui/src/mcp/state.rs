@@ -23,8 +23,13 @@ pub(super) fn tool(model: ShellModel, host: Option<HostState>) -> McpTool {
              the user's voice state, shares, notices, settings), read from its Debug \
              text: a struct is an object with `_type`, a unit variant its name, \
              `Variant(x)` is {\"Variant\": x}, an id its number, None is null. `fields` \
-             keeps only those top-level fields. `hash` changes whenever any field does. \
-             `system` is what the platform shell adds; `window` holds the smallest size \
+             keeps only those top-level fields. What is secret in it (a recovery \
+             phrase, a join code) is {\"_type\": \"Secret\"} and nothing else, and of a \
+             PIN it holds only whether one is typed. \
+             `hash` changes whenever any other field does. \
+             `system` is what the platform shell adds, and is not hidden: its \
+             `clipboard` holds what was copied last, whole, also a join code or a \
+             recovery phrase after \"Copy\". `window` holds the smallest size \
              the window takes, in screenshot pixels, whether it is idle (nothing to \
              draw, no animation running), which of the two keeps it from being idle \
              (`needs_redraw`, `animating`), `cursor`, the pointer it asks for where the \
@@ -77,7 +82,22 @@ pub(super) fn tool(model: ShellModel, host: Option<HostState>) -> McpTool {
 
 #[cfg(test)]
 mod tests {
-    use super::hash;
+    use super::*;
+    use crate::fixtures::{self, FIXTURE_JOIN_CODE, FIXTURE_PHRASE, Pictures};
+    use crate::model::{KeyDialog, Secret};
+
+    #[test]
+    fn a_secret_is_there_and_not_said() {
+        let mut state = fixtures::glass_join(&Pictures::none());
+        let words = FIXTURE_PHRASE.map(str::to_owned).to_vec();
+        state.key_dialog = Some(KeyDialog::RecoveryPhrase(Secret::new(words)));
+        let text = format!("{:?}", ShellModel::new(state).snapshot());
+        assert!(!text.contains(FIXTURE_JOIN_CODE) && !text.contains(&FIXTURE_PHRASE.join(" ")));
+        let state = debug_json::debug_to_json(&text);
+        let hidden = json!({"_type": "Secret", "_more": true});
+        assert_eq!(state["join"]["code"], hidden);
+        assert_eq!(state["key_dialog"], json!({"RecoveryPhrase": hidden}));
+    }
 
     #[test]
     fn the_hash_of_a_text_is_the_same_on_every_run() {

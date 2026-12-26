@@ -8,6 +8,8 @@
 use lurq::{components::Svg, node::color::Color, svg::SvgData};
 use phosphor_svgs::style::{fill, regular};
 
+use crate::model::{PartyIcon, RoomActivity};
+
 /// Every icon the shell draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {
@@ -40,6 +42,7 @@ pub enum Icon {
     Sharing,
     Mic,
     MicOff,
+    Noise,
     Hash,
     // Voice block.
     Signal,
@@ -75,6 +78,8 @@ pub enum Icon {
     ArrowUp,
     ArrowDown,
     Retry,
+    ZoomIn,
+    ZoomOut,
     Copy,
     Key,
     Update,
@@ -129,6 +134,12 @@ pub enum Icon {
     Hidden,
     Photo,
     Plug,
+    // The phone.
+    Parties,
+    /// The way back to the page under this one.
+    Previous,
+    /// The end of a row that opens a page.
+    Next,
 }
 
 impl Icon {
@@ -161,6 +172,7 @@ impl Icon {
             Self::Sharing => regular::SCREENCAST,
             Self::Mic => regular::MICROPHONE,
             Self::MicOff => regular::MICROPHONE_SLASH,
+            Self::Noise => regular::WAVEFORM_SLASH,
             Self::Hash => regular::HASH,
             Self::Signal => regular::CELL_SIGNAL_HIGH,
             Self::Headphones => regular::HEADPHONES,
@@ -193,6 +205,8 @@ impl Icon {
             Self::ArrowUp => regular::ARROW_UP,
             Self::ArrowDown => regular::ARROW_DOWN,
             Self::Retry => regular::ARROW_CLOCKWISE,
+            Self::ZoomIn => regular::MAGNIFYING_GLASS_PLUS,
+            Self::ZoomOut => regular::MAGNIFYING_GLASS_MINUS,
             Self::Copy => regular::COPY,
             Self::Key => regular::KEY,
             Self::Update => regular::ARROW_CIRCLE_UP,
@@ -242,6 +256,30 @@ impl Icon {
             Self::Hidden => regular::EYE_SLASH,
             Self::Photo => regular::CAMERA,
             Self::Plug => regular::PLUGS,
+            Self::Parties => regular::SQUARES_FOUR,
+            Self::Previous => regular::CARET_LEFT,
+            Self::Next => regular::CARET_RIGHT,
+        }
+    }
+
+    /// The sign of a party that chose no picture.
+    pub(crate) const fn of_party(sign: PartyIcon) -> Self {
+        match sign {
+            PartyIcon::Moon => Self::PartyMoon,
+            PartyIcon::Film => Self::PartyFilm,
+            PartyIcon::Shield => Self::PartyShield,
+            PartyIcon::Server => Self::PartyServer,
+        }
+    }
+
+    /// What somebody in a voice room does; nothing for who only listens.
+    pub(crate) const fn of_activity(activity: RoomActivity) -> Option<Self> {
+        match activity {
+            RoomActivity::Listening => None,
+            RoomActivity::Speaking => Some(Self::Speaking),
+            RoomActivity::SharingScreen => Some(Self::Sharing),
+            RoomActivity::Muted => Some(Self::MicOff),
+            RoomActivity::Deafened => Some(Self::SpeakerOff),
         }
     }
 }

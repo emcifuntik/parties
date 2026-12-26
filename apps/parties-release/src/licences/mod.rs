@@ -7,7 +7,8 @@
 //! | [`expression`] | Reads the licence a crate declares, and recognises the text of one |
 //! | [`known`] | The tables kept by hand: crates without a text, and works no crate names |
 //! | [`collect`] | Finds the texts of every one of them, or says which has none |
-//! | [`notices`] | Writes `THIRD-PARTY-NOTICES.txt` |
+//! | [`java`], [`ndk`] | What the package for Android has that is no crate |
+//! | [`notices`] | Writes `THIRD-PARTY-NOTICES.txt`, and the same for the page of a client for phones |
 //! | [`sbom`] | Writes the bill of materials, CycloneDX in JSON |
 //!
 //! Nothing here depends on the clock, on the machine or on the order in
@@ -17,7 +18,9 @@
 pub mod collect;
 pub mod expression;
 pub mod graph;
+pub mod java;
 pub mod known;
+pub mod ndk;
 pub mod notices;
 pub mod sbom;
 
@@ -28,10 +31,15 @@ use std::process::Command;
 use parties_update::release_files::bill_name;
 
 use crate::{ReleaseError, file, source_root};
+use collect::Part;
 use graph::Linked;
 
 /// The file of the notices, in every package.
 pub const NOTICES_FILE: &str = "THIRD-PARTY-NOTICES.txt";
+
+/// The same for a page of the client, in the packages for phones: nobody opens
+/// a file of an application there.
+pub const PAGE_FILE: &str = "licences.json";
 
 /// A program of a product.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,11 +57,13 @@ pub enum Product {
     Client,
     /// The server, with `partiesctl`.
     Server,
+    /// The client for Android: the library, and what its package brings along.
+    Android,
 }
 
 impl Product {
     /// Every product.
-    pub const ALL: [Self; 2] = [Self::Client, Self::Server];
+    pub const ALL: [Self; 3] = [Self::Client, Self::Server, Self::Android];
 
     /// The name on the command line.
     #[must_use]
@@ -61,7 +71,22 @@ impl Product {
         match self {
             Self::Client => "client",
             Self::Server => "server",
+            Self::Android => "android",
         }
+    }
+
+    /// The folder of the workspace it is built from, below the root of the
+    /// source tree.
+    const fn workspace(self) -> &'static str {
+        match self {
+            Self::Client | Self::Server => "",
+            Self::Android => "apps/parties-android",
+        }
+    }
+
+    /// Whether its client has a page that shows the notices.
+    const fn has_a_page(self) -> bool {
+        matches!(self, Self::Android)
     }
 
     /// Reads that name.
@@ -77,6 +102,7 @@ impl Product {
             Self::Client if is_apple(target) => "the Parties client",
             Self::Client => "the Parties client and its installer",
             Self::Server => "the Parties server and partiesctl",
+            Self::Android => "the Parties client for Android",
         }
     }
 
@@ -119,6 +145,10 @@ impl Product {
                     binary: "partiesctl",
                 },
             ]],
+            Self::Android => &[&[Program {
+                package: "parties-android",
+                binary: "libparties_android",
+            }]],
         }
     }
 }
@@ -133,6 +163,8 @@ fn is_apple(target: &str) -> bool {
 pub struct Papers {
     /// The text of [`NOTICES_FILE`].
     pub notices: String,
+    /// The text of [`PAGE_FILE`], for a product whose client shows it.
+    pub page: Option<String>,
     /// The bills of materials: the name of the file, and what is in it.
     pub boms: Vec<(String, String)>,
 }
@@ -142,19 +174,45 @@ pub struct Papers {
 ///
 /// # Errors
 ///
-/// A [`ReleaseError`]; one that names the crate when the licence of a crate
-/// has no text.
+/// A [`ReleaseError`]; one that names the crate or the Java library whose
+/// licence has no text.
 pub fn papers(product: Product, target: &str) -> Result<Papers, ReleaseError> {
+    let beside = match product {
+        Product::Client | Product::Server => Vec::new(),
+        Product::Android => beside_the_android_library()?,
+    };
+    papers_with(product, target, &beside)
+}
+
+/// What is in the package for Android and is no crate.
+fn beside_the_android_library() -> Result<Vec<Part>, ReleaseError> {
+    let list = source_root()?.join(java::LIST);
+    let list = fs::read_to_string(&list).map_err(|error| {
+        ReleaseError::refused(format!(
+            "{}: {error}. Gradle writes it: `gradlew :app:javaLibraries` in \
+             apps/parties-android/host",
+            list.display()
+        ))
+    })?;
+    let mut parts = java::parts(&list)?;
+    let ndk = std::env::var_os("ANDROID_NDK_HOME").filter(|path| !path.is_empty());
+    let ndk = ndk.ok_or_else(|| ReleaseError::refused("ANDROID_NDK_HOME does not name an NDK"))?;
+    parts.extend(ndk::parts(Path::new(&ndk))?);
+    Ok(parts)
+}
+
+/// The papers of a product that has these things `beside` its crates.
+fn papers_with(product: Product, target: &str, beside: &[Part]) -> Result<Papers, ReleaseError> {
     let root = source_root()?;
     let toolchain = Toolchain::of(&root)?;
     let mut everything = Linked::default();
     let mut boms = Vec::new();
     for programs in product.builds(target) {
         let packages: Vec<_> = programs.iter().map(|program| program.package).collect();
-        let linked = graph::read(&root, &packages, target)?;
+        let linked = graph::read(&root, product.workspace(), &packages, target)?;
         for program in *programs {
             let of_program = linked.of_program(program.package)?;
-            let parts = collect::parts(&of_program, &toolchain)?;
+            let parts = collect::parts(&of_program, &toolchain, beside)?;
             let version = of_program.version_of(program.package)?;
             boms.push((
                 bill_name(program.binary, version, target),
@@ -163,9 +221,16 @@ pub fn papers(product: Product, target: &str) -> Result<Papers, ReleaseError> {
         }
         everything.add(linked);
     }
-    let parts = collect::parts(&everything, &toolchain)?;
+    let parts = collect::parts(&everything, &toolchain, beside)?;
+    let page = if product.has_a_page() {
+        let own = collect::read_text(&root.join("LICENSE"))?;
+        Some(notices::write_page(&own, &parts))
+    } else {
+        None
+    };
     Ok(Papers {
         notices: notices::write(product, target, &parts),
+        page,
         boms,
     })
 }
@@ -179,8 +244,10 @@ pub fn papers(product: Product, target: &str) -> Result<Papers, ReleaseError> {
 pub fn write(papers: &Papers, out: &Path) -> Result<Vec<PathBuf>, ReleaseError> {
     fs::create_dir_all(out).map_err(file(out))?;
     let notices = std::iter::once((NOTICES_FILE, &papers.notices));
+    let page = papers.page.iter().map(|text| (PAGE_FILE, text));
     let boms = papers.boms.iter().map(|(name, text)| (name.as_str(), text));
     notices
+        .chain(page)
         .chain(boms)
         .map(|(name, text)| {
             let path = out.join(name);

@@ -59,12 +59,15 @@ Makes a release of the Parties client.
                          put into the keychain
         --keychain       The keychain that has them, if not the usual one
 
-  parties-release licences <client|server> --out <DIR> [--target <TRIPLE>]
+  parties-release licences <client|server|android> --out <DIR> [--target <TRIPLE>]
       Write what a package has to say about the work of other people:
       THIRD-PARTY-NOTICES.txt with the licences of all of it, and a software
       bill of materials (CycloneDX) for each program. It fails, and names
       the crate, when a licence has no text. The target is this machine's
       unless another is named. The command `windows` does this by itself.
+      `android` writes licences.json too, for the page of the client, and
+      reads what Gradle wrote about the Java libraries (:app:javaLibraries)
+      and the NDK in ANDROID_NDK_HOME.
 
   parties-release manifest --secret <FILE> --out <DIR>
                            --channel <NAME> [--channel ...] --data <NUMBER>

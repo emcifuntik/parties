@@ -12,6 +12,7 @@ mod chat;
 mod diagnostics;
 #[cfg(test)]
 mod diagnostics_tests;
+mod going;
 mod keys;
 mod moves;
 mod party;
@@ -46,10 +47,10 @@ use super::source::{PartyData, SessionSource, Sources};
 use super::text;
 use super::view::ViewState;
 use crate::model::{
-    Access, Avatar, CenterView, ChannelId, Chat, Home, IdentityCard, InputMode, KeyStorage,
-    MemberList, Onboarding, PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink, PartyName,
-    PartyTab, PictureCrop, Presence, Profile, Reconnecting, RoomPreview, RoomRef, SelfState,
-    ShellState, StorageSettings, Switcher, UserId, VideoSettings, View, VoiceSettings,
+    Access, Avatar, ChannelId, Chat, Home, IdentityCard, InputMode, KeyStorage, MemberList,
+    Onboarding, PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink, PartyName, PartyTab,
+    PictureCrop, Presence, Profile, Reconnecting, RoomPreview, RoomRef, SelfState, ShellState,
+    StorageSettings, Switcher, UserId, VideoSettings, View, VoiceSettings,
 };
 use crate::msg;
 use crate::theme::LightId;
@@ -111,10 +112,7 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
                 .and_then(PartyView::selected_channel)
                 .unwrap_or(0),
         ),
-        center: match (&party, view.center) {
-            (Some(party), CenterView::Room) if party.own_room().is_some() => CenterView::Room,
-            _ => CenterView::Chat,
-        },
+        center: view.middle(party.as_ref().and_then(PartyView::own_room).is_some()),
         // The stream on show is one of the room the user is in.
         stream_view: voice.as_ref().and_then(PartyView::stream_view),
         chat: party.as_ref().map_or_else(no_chat, PartyView::chat),
@@ -130,7 +128,7 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
         member_search: view.member_search.clone(),
         members_panel_open: view.members_panel_open,
         moves: party.as_ref().map(PartyView::moves).unwrap_or_default(),
-        me: me(sources, party.as_ref(), voice.as_ref()),
+        me: going::heading_there(me(sources, party.as_ref(), voice.as_ref()), sources, view),
         open_menu: view.open_menu,
         party_menu_open: view.party_menu_open && party.is_some(),
         prompt: view.prompt.clone(),
@@ -268,9 +266,10 @@ fn home(sources: &Sources, view: &ViewState, now_ms: i64) -> Home {
         .iter()
         .map(|record| {
             let session = sources.session_of(record.id);
-            let last = record
-                .last_connected_ms
-                .map_or_else(|| "never".to_owned(), |then| text::ago(now_ms, then));
+            let last = record.last_connected_ms.map_or_else(
+                || PartyLink::NEVER_SEEN.to_owned(),
+                |then| text::ago(now_ms, then),
+            );
             let connected = session.filter(|session| session.data.connection.is_connected());
             let reach = sources.reach.get(&record.id);
             PartyCard {
@@ -381,25 +380,15 @@ fn profile(sources: &Sources, view: &ViewState) -> Profile {
     }
 }
 
-/// The banner of a lost party: the party in front when it is the one, else
-/// the first session that is trying to get back.
+/// The banner of a lost party.
 fn reconnecting(sources: &Sources, view: &ViewState) -> Option<Reconnecting> {
-    let trying = |session: &&SessionSource| {
-        matches!(
-            session.data.connection,
-            ConnectionState::Reconnecting { .. }
-        )
-    };
-    let session = view
-        .front
-        .and_then(|party| sources.session_of(party))
-        .filter(trying)
-        .or_else(|| sources.sessions.iter().find(trying))?;
+    let session = trying_again(sources, view)?;
     let ConnectionState::Reconnecting { attempt, retry_in } = &session.data.connection else {
         return None;
     };
     let data = &session.data;
     Some(Reconnecting {
+        party_id: session.party.map(PartyId),
         party: session
             .party
             .map(|party| sources.party_name(party))
@@ -416,6 +405,12 @@ fn reconnecting(sources: &Sources, view: &ViewState) -> Option<Reconnecting> {
 
 /// The session whose reconnect the banner announces.
 pub fn reconnecting_session(sources: &Sources, view: &ViewState) -> Option<super::SessionKey> {
+    trying_again(sources, view).map(|session| session.key)
+}
+
+/// The session that is trying to get back: of the party in front when it is
+/// the one, else the first.
+fn trying_again<'a>(sources: &'a Sources, view: &ViewState) -> Option<&'a SessionSource> {
     let trying = |session: &&SessionSource| {
         matches!(
             session.data.connection,
@@ -426,7 +421,6 @@ pub fn reconnecting_session(sources: &Sources, view: &ViewState) -> Option<super
         .and_then(|party| sources.session_of(party))
         .filter(trying)
         .or_else(|| sources.sessions.iter().find(trying))
-        .map(|session| session.key)
 }
 
 /// The header of a window that is on no party.
@@ -459,7 +453,6 @@ fn nobody(sources: &Sources) -> SelfState {
         } else {
             Presence::Online
         },
-        joining: sources.on_the_way.is_some(),
         ..SelfState::new(UserId(0), name, avatar)
     }
 }
@@ -512,11 +505,10 @@ pub fn volume_percent(volume: f32) -> i32 {
     (volume.max(0.0) * 100.0).round() as i32
 }
 
-/// Whether the input meter is in view: the Voice and audio page is.
+/// Whether the input meter is in view: the Voice and audio page is, on the
+/// screen. Nobody is listened to by a window that is not seen.
 pub fn meter_in_view(view: &ViewState) -> bool {
-    view.onboarding.is_none()
-        && view.view == View::Settings
-        && view.settings_page == crate::model::SettingsPage::VoiceAndAudio
+    view.shown && view.shows_settings(crate::model::SettingsPage::VoiceAndAudio)
 }
 
 /// Whether there is no microphone: the system lists no input device, and

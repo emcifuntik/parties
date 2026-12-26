@@ -1,42 +1,106 @@
 //! `THIRD-PARTY-NOTICES.txt`: a list of everything, and below it every text
-//! once, with who uses it.
+//! once, with who uses it. And `licences.json`, which says the same to the
+//! page of a client for phones.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+
+use serde_json::json;
 
 use super::Product;
 use super::collect::{Kind, Part};
 use super::expression::one_space;
 
+/// The texts of some parts, each once.
+struct Texts<'a> {
+    /// The texts, in the order in which the parts name them.
+    all: Vec<&'a str>,
+    /// The places in that list of the texts of each part.
+    of_parts: Vec<Vec<usize>>,
+}
+
+impl<'a> Texts<'a> {
+    /// Two texts that only break their lines differently are one.
+    fn of(parts: &'a [Part]) -> Self {
+        // The places of the texts, by the text with its line breaks taken out.
+        let mut places = BTreeMap::new();
+        let mut all = Vec::new();
+        let mut of_parts = Vec::new();
+        for part in parts {
+            let mut of_part = Vec::new();
+            for text in &part.texts {
+                let place = *places.entry(one_space(text)).or_insert_with(|| {
+                    all.push(text.as_str());
+                    all.len() - 1
+                });
+                if !of_part.contains(&place) {
+                    of_part.push(place);
+                }
+            }
+            of_parts.push(of_part);
+        }
+        Self { all, of_parts }
+    }
+}
+
+/// What a part is called: its name, with its version if it has one.
+fn name_of(part: &Part) -> String {
+    match &part.version {
+        Some(version) => format!("{} {version}", part.name),
+        None => part.name.clone(),
+    }
+}
+
+/// The crate or the Java library a part is inside of.
+fn owner_of(part: &Part) -> Option<String> {
+    match &part.kind {
+        Kind::Work { inside, .. } | Kind::JavaWork { inside } => {
+            Some(format!("{} {}", inside.0, inside.1))
+        }
+        Kind::Crate(_) | Kind::Std | Kind::Beside { .. } => None,
+    }
+}
+
+/// Writes what the page of a client shows: `own`, the text of our own
+/// licence, and the parts with their texts. The numbers of the texts are
+/// places in the list of them, from 0.
+#[must_use]
+pub fn write_page(own: &str, parts: &[Part]) -> String {
+    let texts = Texts::of(parts);
+    let parts: Vec<_> = parts
+        .iter()
+        .zip(&texts.of_parts)
+        .map(|(part, of_part)| {
+            json!({
+                "name": part.name,
+                "version": part.version,
+                "part_of": owner_of(part),
+                "licence": part.licence,
+                "authors": part.authors,
+                "source": part.url,
+                "texts": of_part,
+            })
+        })
+        .collect();
+    json!({ "own": own, "parts": parts, "texts": texts.all }).to_string()
+}
+
 /// Writes the notices of `product`, built for `target`.
 #[must_use]
 pub fn write(product: Product, target: &str, parts: &[Part]) -> String {
-    // The numbers of the texts, by the text with its line breaks taken out.
-    let mut numbers = BTreeMap::new();
-    let mut texts: Vec<(&str, Vec<String>)> = Vec::new();
+    let texts = Texts::of(parts);
+    let mut users = vec![Vec::<String>::new(); texts.all.len()];
     let mut list = String::new();
-    for part in parts {
-        let name = match &part.version {
-            Some(version) => format!("{} {version}", part.name),
-            None => part.name.clone(),
-        };
-        let mut of_part = Vec::new();
-        for text in &part.texts {
-            let number = *numbers.entry(one_space(text)).or_insert_with(|| {
-                texts.push((text, Vec::new()));
-                texts.len()
-            });
-            let users = &mut texts[number - 1].1;
-            if !users.contains(&name) {
-                users.push(name.clone());
-            }
-            if !of_part.contains(&number) {
-                of_part.push(number);
+    for (part, of_part) in parts.iter().zip(&texts.of_parts) {
+        let name = name_of(part);
+        for &place in of_part {
+            if !users[place].contains(&name) {
+                users[place].push(name.clone());
             }
         }
         let _ = writeln!(list, "\n{name}");
-        if let Kind::Work { inside, .. } = &part.kind {
-            let _ = writeln!(list, "    Part of: {} {}", inside.0, inside.1);
+        if let Some(owner) = owner_of(part) {
+            let _ = writeln!(list, "    Part of: {owner}");
         }
         let _ = writeln!(list, "    Licence: {}", part.licence);
         if !part.authors.is_empty() {
@@ -45,7 +109,7 @@ pub fn write(product: Product, target: &str, parts: &[Part]) -> String {
         if let Some(url) = &part.url {
             let _ = writeln!(list, "    Source:  {url}");
         }
-        let of_part: Vec<_> = of_part.iter().map(usize::to_string).collect();
+        let of_part: Vec<_> = of_part.iter().map(|at| (at + 1).to_string()).collect();
         let _ = writeln!(list, "    Texts:   {}", of_part.join(", "));
     }
 
@@ -60,7 +124,7 @@ pub fn write(product: Product, target: &str, parts: &[Part]) -> String {
         product.title(target)
     );
     let line = "=".repeat(78);
-    for (at, (text, users)) in texts.iter().enumerate() {
+    for (at, (text, users)) in texts.all.iter().zip(&users).enumerate() {
         let users = wrapped(&format!("Text {}. Used by: {}", at + 1, users.join(", ")));
         let _ = write!(out, "\n{line}\n{users}\n{line}\n\n{text}\n");
     }

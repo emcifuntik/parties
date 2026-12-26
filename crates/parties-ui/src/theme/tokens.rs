@@ -9,11 +9,14 @@ use lurq::node::color::Color;
 use parties_l10n::Language;
 
 use super::{
-    color::{Rgb, over, rgba},
+    color::{Rgb, rgba},
+    glass::opaque,
     lights::LightId,
     metrics::Fit,
     motion::Motion,
 };
+
+pub use super::glass::{Glass, Shadow};
 
 /// Corner radius of a glass panel.
 pub const RADIUS_PANEL: f32 = 20.0;
@@ -25,6 +28,8 @@ pub const RADIUS_CONTROL: f32 = 12.0;
 pub const RADIUS_CHIP: f32 = 8.0;
 /// Corner radius of a floating menu.
 pub const RADIUS_MENU: f32 = 16.0;
+/// Corner radius of a sheet that comes up from the lower edge of a phone.
+pub const RADIUS_SHEET: f32 = 28.0;
 
 /// Backdrop blur of a glass panel and of a floating menu.
 ///
@@ -45,6 +50,13 @@ pub const BLUR_CHIP: f32 = 24.0;
 /// Surfaces that float over content, the menus, always blur. Turn this on if
 /// something sharp ever moves behind a panel.
 pub const BLUR_ON_BACKDROP: bool = false;
+
+/// The shadow of a menu, and of the panels of a phone.
+const FLOATING_SHADOW: Shadow = Shadow {
+    color: rgba(0x0803_0573),
+    offset_y: 16.0,
+    blur: 40.0,
+};
 
 /// A flat surface: fill, 1 px inside border, corner radius.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -70,88 +82,12 @@ impl Surface {
             radius,
         }
     }
-}
-
-/// A drop shadow below a floating surface.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Shadow {
-    pub color: Color,
-    pub offset_y: f32,
-    pub blur: f32,
-}
-
-/// A glass surface: a translucent fill under a faint vertical sheen, a border
-/// that fades from top to bottom, and a blur of what is behind. What floats
-/// over content throws a shadow; a panel, which lies beside others on the
-/// backdrop, throws none.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Glass {
-    /// Fill with the sheen flattened into it, at the top edge.
-    pub fill_top: Color,
-    /// Fill with the sheen flattened into it, at the bottom edge.
-    pub fill_bottom: Color,
-    pub border_top: Color,
-    pub border_bottom: Color,
-    pub radius: f32,
-    pub shadow: Option<Shadow>,
-    /// Radius of the blur of what is behind the surface; 0 is no blur.
-    pub backdrop_blur: f32,
-}
-
-impl Glass {
-    fn new(fill: u32, sheen: (u32, u32), border: (u32, u32), radius: f32) -> Self {
-        Self {
-            fill_top: over(rgba(sheen.0), rgba(fill)),
-            fill_bottom: over(rgba(sheen.1), rgba(fill)),
-            border_top: rgba(border.0),
-            border_bottom: rgba(border.1),
-            radius,
-            shadow: None,
-            backdrop_blur: BLUR_GLASS,
-        }
-    }
-
-    /// This surface floating over content: with `shadow` below it.
-    const fn throwing(mut self, shadow: Shadow) -> Self {
-        self.shadow = Some(shadow);
-        self
-    }
-
-    /// This surface without its blur.
-    const fn unblurred(mut self) -> Self {
-        self.backdrop_blur = 0.0;
-        self
-    }
-
-    /// This surface as one that rests directly on the window backdrop: it
-    /// blurs only if [`BLUR_ON_BACKDROP`] says so.
-    const fn resting_on_backdrop(self) -> Self {
-        if BLUR_ON_BACKDROP {
-            self
-        } else {
-            self.unblurred()
-        }
-    }
 
     /// This surface with nothing showing through it.
     pub fn opaque(mut self) -> Self {
-        self.fill_top = opaque(self.fill_top);
-        self.fill_bottom = opaque(self.fill_bottom);
+        self.fill = opaque(self.fill);
         self
     }
-
-    /// This surface as a solid one of the colour it has over black: what a
-    /// panel looks like where the backdrop behind it is darkest.
-    fn solid(mut self) -> Self {
-        let black = rgba(0x0000_00FF);
-        self.fill_top = over(self.fill_top, black);
-        self.fill_bottom = over(self.fill_bottom, black);
-        self
-    }
-}
-
-fn opaque(color: Color) -> Color {
-    Color::new(color.r(), color.g(), color.b(), 255)
 }
 
 /// One radial wash of the backdrop, in fractions of the window: an ellipse of
@@ -211,6 +147,8 @@ pub struct Tokens {
     // State.
     pub online: Color,
     pub idle: Color,
+    /// The border of what says that the connection is lost.
+    pub idle_line: Color,
     pub do_not_disturb: Color,
     pub danger_label: Color,
     pub danger_icon: Color,
@@ -228,6 +166,8 @@ pub struct Tokens {
     pub crop_backdrop: Color,
     pub crop_dim: Color,
     pub crop_ring: Color,
+    /// Around a stream that fills a phone.
+    pub behind_video: Color,
 
     // Lines.
     pub hairline: Color,
@@ -360,6 +300,7 @@ impl Tokens {
 
             online: rgba(0x59D4_99FF),
             idle: rgba(0xFFC5_33FF),
+            idle_line: rgba(0xFFC5_3366),
             do_not_disturb: DANGER.opaque(),
             danger_label: rgba(0xFF93_8DFF),
             danger_icon: rgba(0xFF7A_73FF),
@@ -370,6 +311,7 @@ impl Tokens {
             crop_backdrop: rgba(0x080B_0FFF),
             crop_dim: rgba(0x0507_0A8C),
             crop_ring: rgba(0xFFFF_FFF2),
+            behind_video: rgba(0x0000_00FF),
 
             hairline: rgba(0xFFFF_FF14),
             divider: rgba(0xFFFF_FF24),
@@ -389,11 +331,7 @@ impl Tokens {
                 (0xFFFF_FF2B, 0xFFFF_FF0F),
                 RADIUS_MENU,
             )
-            .throwing(Shadow {
-                color: rgba(0x0803_0573),
-                offset_y: 16.0,
-                blur: 40.0,
-            }),
+            .throwing(FLOATING_SHADOW),
             menu_stream: Glass::new(
                 0x1217_1FF2,
                 (0xFFFF_FF14, 0xFFFF_FF08),
@@ -476,6 +414,14 @@ impl Tokens {
         self
     }
 
+    /// These tokens for a phone: its panels throw a shadow. None lies beside
+    /// another there, which the shadow would end on in a hard edge.
+    pub const fn with_panel_shadows(mut self) -> Self {
+        self.panel = self.panel.throwing(FLOATING_SHADOW);
+        self.panel_reading = self.panel_reading.throwing(FLOATING_SHADOW);
+        self
+    }
+
     /// These tokens for a window that gives the room `fit` says.
     pub const fn with_fit(mut self, fit: Fit) -> Self {
         self.fit = fit;
@@ -497,6 +443,7 @@ impl Tokens {
 
 #[cfg(test)]
 mod tests {
+    use super::super::color::over;
     use super::*;
 
     #[test]

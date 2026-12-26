@@ -52,7 +52,7 @@
 //!
 //! | Bound | What happens when it is reached |
 //! |---|---|
-//! | [`MAX_OPEN_CHATS`] | Opening one more closes the chat that was used longest ago, with the uploads of its draft |
+//! | [`MAX_OPEN_CHATS`] | Opening one more closes the chat that was used longest ago, with the uploads of its draft. One with undelivered messages goes after the others, and one whose messages are still on their way last |
 //! | [`MAX_WINDOW_MESSAGES`] | A window that grows at its newest end (new messages, a page of newer ones) drops its oldest rows and says that there are older ones ([`Chat::has_older`](crate::Chat::has_older)). One that grows at its oldest end drops its newest rows, says that there are newer ones, and no longer takes new messages until it is brought back |
 //! | [`CHAT_PAGE_MESSAGES`], [`CHAT_RESYNC_MESSAGES`] | A page of history asks for this many messages. A server that sends more has its page refused whole ([`ChatDiagnostics::pages_refused`](crate::ChatDiagnostics::pages_refused)); the window stays as it was |
 //! | Ten attachments, twenty reactions, fifty mentions and 8000 characters a message (the protocol) | A message of a server beyond them is dropped and counted ([`ChatDiagnostics::messages_dropped`](crate::ChatDiagnostics::messages_dropped)). A message of the user beyond them is refused before it is sent |
@@ -169,11 +169,15 @@
 
 use core::time::Duration;
 
-use parties_proto::limits::{
-    HISTORY_PAGE, MAX_AUDIO_DATAGRAMS_PER_SECOND, MAX_PENDING_UPLOADS, TRANSFER_CHUNK_LEN,
+use parties_proto::limits::{HISTORY_PAGE, MAX_AUDIO_DATAGRAMS_PER_SECOND};
+
+pub use self::transfers::{
+    MAX_ACTIVE_DOWNLOADS, MAX_ACTIVE_UPLOADS, MAX_FINISHED_DOWNLOADS, MAX_QUEUED_DOWNLOADS,
+    MAX_UPLOADS, TRANSFER_BUFFER_LEN, TRANSFER_PROGRESS_INTERVAL, TRANSFER_STALL_TIMEOUT,
 };
 
 pub mod requests;
+mod transfers;
 
 pub use requests::*;
 
@@ -355,42 +359,6 @@ pub const MAX_TYPING_ROWS: usize = 8;
 /// How many members a reaction lists by name
 /// ([`ChatReaction::users`](crate::ChatReaction::users)).
 pub const MAX_KNOWN_REACTORS: usize = 16;
-
-// ---------------------------------------------------------------------
-// Transfers
-// ---------------------------------------------------------------------
-
-/// How many uploads of a session read their file or send it at once.
-pub const MAX_ACTIVE_UPLOADS: usize = 2;
-
-/// How many downloads of a session run at once. With the uploads that is
-/// the four file streams a connection may have
-/// (`docs/architecture/03-protocol-v2.md` section 9). A fetch into memory
-/// ([`MAX_ACTIVE_INLINE_FETCHES`]) takes one of the four as well: an
-/// upload or a download that finds all four taken waits for one.
-pub const MAX_ACTIVE_DOWNLOADS: usize = 2;
-
-/// How many uploads a session has that no message was sent with: the
-/// number a member may have under way or unsent (section 9).
-pub const MAX_UPLOADS: usize = MAX_PENDING_UPLOADS;
-
-/// How many downloads wait for one that runs to end.
-pub const MAX_QUEUED_DOWNLOADS: usize = 32;
-
-/// How many downloads that ended keep their row, so that a view can show
-/// how they ended.
-pub const MAX_FINISHED_DOWNLOADS: usize = 16;
-
-/// The buffer one transfer holds: files are read and written this many
-/// bytes at a time (section 7).
-pub const TRANSFER_BUFFER_LEN: usize = TRANSFER_CHUNK_LEN;
-
-/// How often the bytes a transfer moved are published: ten times a
-/// second.
-pub const TRANSFER_PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
-
-/// How long a transfer stream may say nothing: no byte taken, no reply.
-pub const TRANSFER_STALL_TIMEOUT: Duration = Duration::from_secs(60);
 
 // ---------------------------------------------------------------------
 // Pictures

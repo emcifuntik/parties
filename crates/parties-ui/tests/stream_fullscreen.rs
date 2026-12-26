@@ -15,7 +15,7 @@ use common::{HEIGHT, Harness, WIDTH};
 use lurq::{layout::quad::QuadContent, node::CursorIcon};
 use parties_ui::{
     Command,
-    components::stream_view::{FULLSCREEN_BAR_LINGER, PARKING_REST},
+    components::stream_fullscreen::{FULLSCREEN_BAR_LINGER, PARKING_REST},
     fixtures::{self, Pictures},
     model::{StreamSource, UserId},
 };

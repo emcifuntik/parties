@@ -216,6 +216,19 @@ mod tests {
                 "/home/oksana/.cargo/git/checkouts/rav1d-8f/1cdd/src/lib.rs",
                 "rav1d-8f/1cdd/src/lib.rs",
             ),
+            // As `apps/parties-android/build.ps1` names them.
+            (
+                r"/cargo\registry\src\index.crates.io-19\lurq-0.88.0\src\app.rs",
+                "lurq-0.88.0/src/app.rs",
+            ),
+            (
+                "/cargo/git/checkouts/rav1d-8f/1cdd/src/lib.rs",
+                "rav1d-8f/1cdd/src/lib.rs",
+            ),
+            (
+                "/rust/lib/rustlib/src/rust/library/std/src/rt.rs",
+                "library/std/src/rt.rs",
+            ),
             (
                 "/rustc/0123abc/library/core/src/option.rs",
                 "library/core/src/option.rs",

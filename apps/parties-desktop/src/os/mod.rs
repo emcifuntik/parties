@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use parties_audio::device::cpal_backend::CpalBackend;
+use parties_shell::file_names::suggested_file_name;
 use parties_ui::live::authenticator::Authenticator;
 #[cfg(windows)]
 use parties_ui::window::NativeWindow;
@@ -34,7 +35,7 @@ use crate::l10n::msg;
 use crate::policy::Awake;
 use crate::services::{
     Autostart, Browser, Clipboard, CueSink, FileDialogs, FileManager, LinkHandler, Notifier,
-    ServiceError, Services, TimeZone, Wakefulness, WindowControl, suggested_file_name,
+    ServiceError, Services, TimeZone, Wakefulness, WindowControl,
 };
 use crate::updates::Installer;
 

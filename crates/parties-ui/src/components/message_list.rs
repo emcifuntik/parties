@@ -22,6 +22,7 @@ use super::{
     chat_scroll::ChatScroll,
     control::{Grouped, HasMenu, InGrid, Said, control, grid, grid_row, readable},
     icon::{Icon, icon},
+    message_facts::{SENDING, is_worded, not_sent},
     message_text::{link_rows, message_text},
     surface::{FILL, glass, scrollbar, surfaced},
 };
@@ -49,8 +50,6 @@ const GUTTER: f32 = 12.0;
 const FILE_GAP: f32 = 5.0;
 /// Width of the menu of a message.
 const MENU_WIDTH: f32 = 224.0;
-/// How much of a message shows while it is being sent.
-const SENDING: f32 = 0.6;
 /// The line that says who is typing.
 pub(crate) const TYPING_LINE: f32 = 20.0;
 
@@ -172,7 +171,7 @@ fn new_messages(tokens: &Tokens) -> Row {
 }
 
 fn system_line(tokens: &Tokens, line: &SystemLine) -> Row {
-    let mut words = Row::new().spacing(4.0).align_items(Alignment::Center);
+    let mut words = Row::new().align_items(Alignment::Center);
     for part in &line.parts {
         words = words.child(match part {
             SystemPart::Name(name) => text(TextRole::LabelStrong, tokens.text_secondary, name),
@@ -254,9 +253,7 @@ fn message(
         );
     }
     let mut body = Column::new().flex(1.0).spacing(3.0).child(heading);
-    // A message that is only its files has no row for a text, and no gap
-    // for one: its first file stands where the text would.
-    let worded = !entry.text.trim().is_empty() || entry.attachments.is_empty();
+    let worded = is_worded(entry);
     let mut linked = false;
     if worded {
         let (said, links) = message_text(tokens, model, entry);
@@ -285,42 +282,31 @@ fn message(
         body = body.child(reactions);
     }
 
-    match entry.delivery {
-        Delivery::Sent => {}
-        // On its way: nothing to say, the message is only fainter.
-        Delivery::Sending => {}
-        Delivery::Failed => {
-            // Why, where the party said so: "Not sent. This channel is
-            // in slow mode. You can write again in 4 seconds."
-            let said = if entry.failure.is_empty() {
-                msg::chat_not_sent().to_owned()
-            } else {
-                msg::chat_not_sent_why(&entry.failure)
-            };
-            let (row, column) = next();
-            body = body.child(
-                Row::new()
-                    .padding_top(2.0)
-                    .spacing(8.0)
-                    .align_items(Alignment::Center)
-                    .child(icon(Icon::Warning, 13.0, tokens.danger_icon))
-                    .child(
-                        text(TextRole::Caption, tokens.danger_label, &said)
-                            .id(format!("message-{}-failure", entry.id.0)),
-                    )
-                    .child(
-                        control(tokens)
-                            .id(format!("message-{}-retry", entry.id.0))
-                            .on_click(model.command(Command::RetryMessage(entry.id)))
-                            .cell(row, column)
-                            .child(text(
-                                TextRole::CaptionStrong,
-                                tokens.accent_text,
-                                msg::common_try_again(),
-                            )),
-                    ),
-            );
-        }
+    // One on its way says nothing: the message is only fainter.
+    if let Some(said) = not_sent(entry) {
+        let (row, column) = next();
+        body = body.child(
+            Row::new()
+                .padding_top(2.0)
+                .spacing(8.0)
+                .align_items(Alignment::Center)
+                .child(icon(Icon::Warning, 13.0, tokens.danger_icon))
+                .child(
+                    text(TextRole::Caption, tokens.danger_label, &said)
+                        .id(format!("message-{}-failure", entry.id.0)),
+                )
+                .child(
+                    control(tokens)
+                        .id(format!("message-{}-retry", entry.id.0))
+                        .on_click(model.command(Command::RetryMessage(entry.id)))
+                        .cell(row, column)
+                        .child(text(
+                            TextRole::CaptionStrong,
+                            tokens.accent_text,
+                            msg::common_try_again(),
+                        )),
+                ),
+        );
     }
 
     let row = Row::new()

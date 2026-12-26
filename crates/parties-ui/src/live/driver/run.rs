@@ -4,7 +4,8 @@
 //! and places of their own. An effect holds its place until it is answered,
 //! which for a request the server puts off is as long as its caller waits:
 //! sixteen reactions of that kind would otherwise keep a "Mute" from the
-//! session.
+//! session. A party that is given up goes the same way, so that it does not
+//! overtake the "Leave" pressed with it.
 
 use std::future::{Future, poll_fn};
 use std::sync::Arc;
@@ -20,7 +21,8 @@ use super::super::limits::{
 use super::{Input, Shared};
 use crate::view_model::ShellModel;
 
-/// Whether an effect is a word of the user about their own voice.
+/// Whether an effect is a word of the user about their own voice, or ends
+/// the session such a word before it is for.
 const fn is_of_the_voice(effect: &Effect) -> bool {
     matches!(
         effect,
@@ -28,6 +30,7 @@ const fn is_of_the_voice(effect: &Effect) -> bool {
             | Effect::LeaveVoice { .. }
             | Effect::SetMuted { .. }
             | Effect::SetDeafened { .. }
+            | Effect::Disconnect { .. }
     )
 }
 
@@ -207,6 +210,24 @@ mod tests {
     use tokio::sync::mpsc;
 
     use super::*;
+    use crate::live::source::SessionKey;
+
+    #[test]
+    fn a_party_that_is_given_up_does_not_overtake_the_leave_before_it() {
+        let (queues, mut ends) = effect_queues();
+        let session = SessionKey(1);
+        let asked = [
+            Effect::LeaveVoice { session, party: 1 },
+            Effect::Disconnect { session },
+        ];
+        for effect in asked.clone() {
+            assert!(queues.try_send(effect).is_ok(), "there is room");
+        }
+        for effect in asked {
+            assert_eq!(ends.of_the_voice.try_recv(), Ok(effect));
+        }
+        assert!(ends.usual.try_recv().is_err());
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn what_is_begun_first_asks_first() {

@@ -16,8 +16,8 @@ use super::{
     avatar::party_picture,
     control::{Said, control},
     enter_does,
-    icon::icon,
-    party_settings::{FIELD, party_icon},
+    icon::{Icon, icon},
+    party_settings::FIELD,
     settings::card as titled_card,
     settings_voice::{caption, field_label},
     surface::{FILL, surfaced},
@@ -130,7 +130,7 @@ pub(crate) fn card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin, heig
                 Some(picture) => party_picture(picture, PICTURE, tile.radius)
                     .id("party-picture-shown")
                     .into(),
-                None => Element::from(icon(party_icon(party.icon), 28.0, tokens.text)),
+                None => Element::from(icon(Icon::of_party(party.icon), 28.0, tokens.text)),
             }),
         )
         .child(

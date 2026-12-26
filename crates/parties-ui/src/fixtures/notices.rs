@@ -1,6 +1,6 @@
-//! What the window says without being asked.
+//! What the window says without being asked, on fixture data.
 
-use super::{Pictures, glass_shell};
+use super::{NIGHT_SHIFT, Pictures, glass_shell};
 use crate::{
     model::{Avatar, Reconnecting, ShellState, Toast, ToastKind},
     msg,
@@ -12,6 +12,7 @@ use crate::{
 pub fn glass_notices(pictures: &Pictures) -> ShellState {
     let mut state = glass_shell(pictures);
     state.reconnecting = Some(Reconnecting {
+        party_id: Some(NIGHT_SHIFT),
         party: "Night Shift".to_owned(),
         attempt: 2,
         next_try: msg::in_seconds(4),

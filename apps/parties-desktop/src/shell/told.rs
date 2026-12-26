@@ -1,10 +1,10 @@
 //! What the shell tells the user of what happened in the engine: by a
 //! sound, and through the system.
 
+use parties_shell::facts::{self, Happening, NotifyFor, SoundFor};
 use parties_ui::live::effect::ChatKey;
 
 use super::Inner;
-use crate::facts::{self, Happening, NotifyFor, SoundFor};
 
 impl Inner {
     /// The chat the user looks at, if any: the one in the middle of the

@@ -9,7 +9,7 @@ use parties_identity::{Host, JoinLink};
 
 use super::super::effect::{Connected, Looked, Lookup, Outcome};
 use super::super::project::project;
-use super::super::testing::{NOW, key, sources};
+use super::super::testing::{NOW, join_ended, key, sources};
 use super::super::view::JoinLine;
 use super::*;
 use crate::model::{JoinHolds, JoinServer, Onboarding, SettingsPage};
@@ -59,12 +59,12 @@ fn dialog_with(text: &str) -> (ViewState, Sources) {
     let sources = sources(vec![]);
     let mut view = ViewState::new(true, "Mila");
     go(&mut view, &sources, Command::JoinWithCode);
-    view.join.as_mut().expect("the dialog").code = text.to_owned();
+    view.join.as_mut().expect("the dialog").code = text.to_owned().into();
     (view, sources)
 }
 
 fn set(view: &mut ViewState, text: &str) {
-    view.join.as_mut().expect("the dialog").code = text.to_owned();
+    view.join.as_mut().expect("the dialog").code = text.to_owned().into();
 }
 
 fn server(view: &ViewState) -> &JoinServer {
@@ -96,7 +96,7 @@ fn looked(view: &mut ViewState, sources: &Sources, text: &str, found: Looked) {
         view,
         sources,
         Outcome::Looked {
-            address: text.to_owned(),
+            address: text.to_owned().into(),
             found,
         },
         NOW,
@@ -240,7 +240,7 @@ fn a_typing_mistake_is_told_and_nobody_is_ever_asked_about_it() {
     );
     // "Join" sends nothing either: the mistake stands under the field.
     assert!(go(&mut view, &sources, Command::ContinueJoin).is_empty());
-    assert!(!view.joining);
+    assert!(!view.joining.is_under_way());
     assert_eq!(server(&view), &JoinServer::Unknown);
     // Corrected, the code names its party.
     set(&mut view, &whole);
@@ -459,13 +459,10 @@ fn the_same_code_is_asked_about_anew_after_its_line_was_taken_away() {
     // driver saw that nothing was wanted in between.
     looked(&mut view, &sources, &text, Looked::Nobody);
     go(&mut view, &sources, Command::ContinueJoin);
-    settle(
+    join_ended(
         &mut view,
         &sources,
-        Outcome::Join {
-            result: Connected::Failed("Nothing answers at the address of this party.".to_owned()),
-        },
-        NOW,
+        Connected::Failed("Nothing answers at the address of this party.".to_owned()),
     );
     let after = turn(&mut view).expect("a party is named");
     assert_eq!(after.text, again.text);
@@ -489,8 +486,8 @@ fn a_lookup_does_not_hold_a_connect_up_and_a_connect_owns_the_line() {
     // connects.
     let effects = go(&mut view, &sources, Command::ContinueJoin);
     assert!(matches!(effects.as_slice(), [Effect::Join(_)]));
-    assert!(view.joining);
-    assert_eq!(server(&view), &JoinServer::Looking);
+    assert!(view.joining.is_under_way());
+    assert_eq!(server(&view), &JoinServer::Joining);
     // One attempt at a time.
     assert!(go(&mut view, &sources, Command::ContinueJoin).is_empty());
 
@@ -498,20 +495,17 @@ fn a_lookup_does_not_hold_a_connect_up_and_a_connect_owns_the_line() {
     // the query that was under way does not write over the connect's line.
     assert_eq!(turn(&mut view), None);
     looked(&mut view, &sources, &text, Looked::Nobody);
-    assert_eq!(server(&view), &JoinServer::Looking);
+    assert_eq!(server(&view), &JoinServer::Joining);
 
     // The party refuses the code: it said so itself, and it is not asked
     // again while the code stays.
-    settle(
+    join_ended(
         &mut view,
         &sources,
-        Outcome::Join {
-            result: Connected::JoinRequired {
-                server_key: key(1),
-                name: "Night Shift".to_owned(),
-            },
+        Connected::JoinRequired {
+            server_key: key(1),
+            name: "Night Shift".to_owned(),
         },
-        NOW,
     );
     let found = JoinServer::Found {
         name: "Night Shift".to_owned(),
@@ -522,7 +516,7 @@ fn a_lookup_does_not_hold_a_connect_up_and_a_connect_owns_the_line() {
     assert_eq!(
         view.join_line,
         Some(JoinLine {
-            address: text.clone(),
+            address: text.clone().into(),
             from_connect: true,
         })
     );
@@ -540,7 +534,7 @@ fn a_lookup_does_not_hold_a_connect_up_and_a_connect_owns_the_line() {
     // Another code is asked about again.
     let second = other();
     set(&mut view, &second);
-    assert_eq!(turn(&mut view).map(|wish| wish.text), Some(second));
+    assert_eq!(turn(&mut view).map(|wish| wish.text), Some(second.into()));
     assert_eq!(server(&view), &JoinServer::Unknown);
 }
 
@@ -550,17 +544,14 @@ fn a_connect_that_failed_leaves_the_party_to_be_asked_about_again() {
     let (mut view, sources) = dialog_with(&text);
     turn(&mut view);
     go(&mut view, &sources, Command::ContinueJoin);
-    settle(
+    join_ended(
         &mut view,
         &sources,
-        Outcome::Join {
-            result: Connected::Failed("Nothing answers at the address of this party.".to_owned()),
-        },
-        NOW,
+        Connected::Failed("Nothing answers at the address of this party.".to_owned()),
     );
     assert_eq!(server(&view), &JoinServer::Unknown);
     assert_eq!(view.join_line, None);
-    assert_eq!(turn(&mut view).map(|wish| wish.text), Some(text));
+    assert_eq!(turn(&mut view).map(|wish| wish.text), Some(text.into()));
     // The reason the connect failed stays where it is.
     assert_eq!(
         view.join
@@ -608,7 +599,7 @@ fn a_link_from_outside_is_not_asked_about_until_the_field_changes() {
 
     // The shell says where the text came from: nothing is asked. What the
     // link holds is read from it all the same, and shown.
-    view.join_unasked = Some(link.clone());
+    view.join_unasked = Some(link.clone().into());
     assert_eq!(turn(&mut view), None);
     assert_eq!(turn(&mut view), None);
     // And the line says that nothing was sent.
@@ -631,7 +622,7 @@ fn a_link_from_outside_is_not_asked_about_until_the_field_changes() {
     assert!(turn(&mut view).is_some());
 
     // A dialog that closed takes the word with it.
-    view.join_unasked = Some("x".to_owned());
+    view.join_unasked = Some("x".to_owned().into());
     view.join = None;
     join_upkeep(&mut view);
     assert_eq!(view.join_unasked, None);

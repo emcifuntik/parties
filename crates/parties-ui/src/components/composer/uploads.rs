@@ -16,11 +16,11 @@ use lurq::{
 };
 
 use super::super::{
-    attachments::file_icon,
     control::{Grouped, Named},
     file_name::file_name,
     icon::{Icon, icon},
     icon_button,
+    message_facts::{file_icon, upload_detail},
     picture::picture as pictured,
     surface::{FILL, scrollbar, surfaced},
 };
@@ -122,11 +122,7 @@ fn upload_sign(tokens: &Tokens, upload: &Upload) -> Row {
 /// A file attached to the message being written: what it is, its name, how
 /// far the party has it, and the cross that takes it off.
 fn upload_chip(tokens: &Tokens, model: &ShellModel, upload: &Upload) -> Row {
-    let detail = match upload.state {
-        Transfer::Idle | Transfer::Done => upload.size.clone(),
-        Transfer::Running(percent) => msg::common_percent(percent),
-        Transfer::Failed => msg::chat_file_not_sent().to_owned(),
-    };
+    let detail = upload_detail(upload);
     let detail_color = if upload.state == Transfer::Failed {
         tokens.danger_label
     } else {

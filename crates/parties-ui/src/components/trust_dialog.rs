@@ -294,7 +294,7 @@ fn first_contact(
                 )
                 .child(
                     primary(tokens, "trust-join", msg::trust_join())
-                        .on_click(model.command(Command::TrustParty)),
+                        .on_click(model.command(Command::TrustParty(fingerprint.to_owned()))),
                 ),
         )
 }
@@ -488,7 +488,7 @@ fn new_key_in_code(
                 )
                 .child(
                     primary(tokens, "trust-new-key", msg::trust_new_key())
-                        .on_click(model.command(Command::TrustParty)),
+                        .on_click(model.command(Command::TrustParty(named.to_owned()))),
                 ),
         )
 }

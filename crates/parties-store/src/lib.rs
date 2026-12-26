@@ -60,13 +60,15 @@
 //! protected by the user's sign-in password (DPAPI, as Microsoft documents
 //! it; this crate does not test that claim). With the password as well, the
 //! entries can be decrypted offline. On macOS it is the login keychain,
-//! which the same password opens.
+//! which the same password opens. On iOS it is the Keychain, whose entries
+//! are bound to the device they were made on (as Apple documents it).
 //!
 //! **Code running as the user** (malware without administrator rights): the
 //! identity. Credential Manager hands a generic credential to any process
 //! of the same user, and the client's own memory holds the key while it
 //! runs. (The keychain of macOS asks the user before it hands an entry to
-//! another program.) The keystore keeps the key out of files that get copied, backed
+//! another program, and that of iOS keeps the entries of each application
+//! apart.) The keystore keeps the key out of files that get copied, backed
 //! up, synchronised or left on a discarded disk; it is not a defence
 //! against a compromised session. Neither is a key on a hardware key
 //! while the client runs: it is in the client's memory then. What the

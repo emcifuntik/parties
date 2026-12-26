@@ -7,8 +7,9 @@ members = ["crates/*", "apps/*"]
 # vendor/ holds crates of others with a correction of ours (`[patch]` below),
 # and may hold a local clone of a dependency that is a workspace of its own
 # (lurq, through a [patch] in .cargo/config.toml); none of them must be taken
-# for a member of this one.
-exclude = ["fuzz", "vendor"]
+# for a member of this one. apps/parties-android stands alone
+# (docs/architecture/20-android-client.md, section 4).
+exclude = ["apps/parties-android", "fuzz", "vendor"]
 
 [workspace.package]
 version = "0.0.0"

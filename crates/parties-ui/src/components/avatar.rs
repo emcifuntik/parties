@@ -20,7 +20,8 @@ const DOT: f32 = 13.0;
 const DOT_LARGE: f32 = 16.0;
 /// From this size on a picture is large.
 const LARGE: f32 = 48.0;
-/// Width of the ring around the dot and of the speaking ring.
+/// Width of the ring around the dot, and of the speaking ring unless the look
+/// has another.
 const RING: f32 = 2.0;
 /// Opacity of the picture of someone who is offline.
 const DIMMED: f32 = 0.55;
@@ -33,6 +34,8 @@ pub(crate) struct AvatarLook {
     pub presence: Option<Presence>,
     /// The accent ring of someone who is speaking.
     pub speaking: bool,
+    /// Width of that ring.
+    pub ring: f32,
     /// Offline: the picture is dimmed.
     pub dimmed: bool,
 }
@@ -43,6 +46,7 @@ impl AvatarLook {
             size,
             presence: None,
             speaking: false,
+            ring: RING,
             dimmed: false,
         }
     }
@@ -54,6 +58,11 @@ impl AvatarLook {
 
     pub const fn speaking(mut self, speaking: bool) -> Self {
         self.speaking = speaking;
+        self
+    }
+
+    pub const fn ring(mut self, width: f32) -> Self {
+        self.ring = width;
         self
     }
 
@@ -91,7 +100,7 @@ fn monogram_role(size: f32) -> TextRole {
 fn decode_size(size: f32) -> u32 {
     if size <= 24.0 {
         48
-    } else if size < LARGE {
+    } else if size <= 36.0 {
         72
     } else if size <= 64.0 {
         128
@@ -155,15 +164,16 @@ pub(crate) fn avatar(tokens: &Tokens, avatar: &Avatar, look: AvatarLook) -> Stac
 
     if look.speaking {
         // Outside the picture, as the design strokes it.
-        let outer = size + RING * 2.0;
+        let ring = look.ring;
+        let outer = size + ring * 2.0;
         // It fades as the voice comes and goes: a voice that breaks off
         // between two words does not make it blink.
         stack = stack.keeps_leaving().child(
             Stack::new()
                 .key("speaking-ring")
-                .absolute(-RING, -RING, outer, outer)
+                .absolute(-ring, -ring, outer, outer)
                 .rounded(outer / 2.0)
-                .border_inside(RING, tokens.accent)
+                .border_inside(ring, tokens.accent)
                 .pointer_events_none()
                 .entering(tokens.motion, Enter::Fade)
                 .leaving(tokens.motion, Exit::Fade),

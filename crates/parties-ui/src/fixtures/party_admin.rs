@@ -96,12 +96,12 @@ pub(crate) fn new_join_code(id: u32, role: RoleId, secret: &str) -> NewJoinCode 
         format!("{head}{secret}{tail}")
     };
     let (first, second) = secret.split_at(secret.len() / 2);
+    let link =
+        format!("parties://{FIXTURE_PARTY_ADDRESS}/j/{first}-{second}#h={FIXTURE_PARTY_KEY_HASH}");
     NewJoinCode {
         id,
-        code,
-        link: format!(
-            "parties://{FIXTURE_PARTY_ADDRESS}/j/{first}-{second}#h={FIXTURE_PARTY_KEY_HASH}"
-        ),
+        code: code.into(),
+        link: link.into(),
         role,
         expires: msg::span_hours(24),
         note: "For Nadia".to_owned(),

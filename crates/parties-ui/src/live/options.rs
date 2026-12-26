@@ -1,12 +1,12 @@
-//! How a live core is set up: what it is given of the shell it runs in.
+//! What a host gives a live core and asks of it.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
-#[cfg(doc)]
-use super::LiveCore;
-use super::{authenticator, updates, video};
+use super::{ChooseFiles, authenticator, updates, video};
 use crate::Command;
+#[cfg(doc)]
+use crate::live::LiveCore;
+use crate::view_model::Abilities;
 #[cfg(doc)]
 use crate::view_model::ShellModel;
 
@@ -41,24 +41,6 @@ pub type FullScreen = Arc<dyn Fn(bool) + Send + Sync>;
 /// it was sent from (the window's). It changes nothing of the command.
 pub type Observer = Arc<dyn Fn(&Command) + Send + Sync>;
 
-/// What the core asks the shell's file dialogs for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FileRequest {
-    /// Files to attach to the message being written: any number.
-    Attach,
-    /// One picture, to become the user's profile picture.
-    Picture,
-    /// Where to save a file of a message. `name` is the name the file has
-    /// in the party: text of another member, a suggestion for the dialog
-    /// to show and nothing to build a path from.
-    Save { name: String },
-}
-
-/// Asks the user for files, as a file dialog does, and returns the paths
-/// they chose: none when they chose nothing. It is called on a thread that
-/// may block for as long as the dialog is open.
-pub type ChooseFiles = Arc<dyn Fn(&FileRequest) -> Vec<PathBuf> + Send + Sync>;
-
 /// How a live core is set up.
 #[derive(Clone, Default)]
 pub struct LiveOptions {
@@ -82,8 +64,13 @@ pub struct LiveOptions {
     pub observe: Option<Observer>,
     /// Asks the user for files. The engine's platform has no file dialogs
     /// yet; without this nothing can be attached, saved or chosen as a
-    /// picture.
+    /// picture, and the phone offers none of it
+    /// ([`ShellModel::picks_files`]).
     pub files: Option<ChooseFiles>,
+    /// Whether the shell shows what happens as notifications of the system.
+    /// The core only tells the view of it, which offers no choices about
+    /// them where there are none ([`ShellModel::notifies`]).
+    pub notifies: bool,
     /// Told when the stream on show is to fill the screen, and when it is
     /// to go back into the window: by the user (the button of the stream,
     /// Escape), or because the stream ended, the user was moved, the room
@@ -113,6 +100,17 @@ pub struct LiveOptions {
     pub card: video::CardOpener,
 }
 
+impl LiveOptions {
+    /// What a view may offer with them.
+    pub(super) const fn abilities(&self) -> Abilities {
+        Abilities {
+            copies_texts: self.clipboard.is_some(),
+            picks_files: self.files.is_some(),
+            notifies: self.notifies,
+        }
+    }
+}
+
 impl core::fmt::Debug for LiveOptions {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("LiveOptions")
@@ -122,6 +120,7 @@ impl core::fmt::Debug for LiveOptions {
             .field("open_link", &self.open_link.is_some())
             .field("observe", &self.observe.is_some())
             .field("files", &self.files.is_some())
+            .field("notifies", &self.notifies)
             .field("full_screen", &self.full_screen.is_some())
             .field("updater", &self.updater.is_some())
             .field("authenticator", &self.authenticator.is_some())

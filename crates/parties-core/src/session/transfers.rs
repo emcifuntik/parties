@@ -12,35 +12,36 @@
 //! next) reports late, and its report is recognised by its number and
 //! dropped.
 
-mod attempt;
-
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use parties_proto::bytes::Bytes;
-use parties_proto::limits::{CONTENT_HASH_LEN, MAX_ATTACHMENTS_PER_MESSAGE, UPLOAD_TOKEN_LEN};
+use parties_proto::limits::{CONTENT_HASH_LEN, MAX_ATTACHMENTS_PER_MESSAGE};
 use parties_proto::text;
-use parties_proto::v2::{self, Response, client_frame::Body, response::Payload};
+use parties_proto::v2::{self, client_frame::Body};
 use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinSet;
 
+pub(super) use self::output::WorkerOutput;
 use super::inline::file_streams;
 use super::task::SessionTask;
 use super::wire::{Answer, Live};
-use crate::error::RequestError;
 use crate::limits::{
     MAX_ACTIVE_DOWNLOADS, MAX_ACTIVE_UPLOADS, MAX_FINISHED_DOWNLOADS, MAX_QUEUED_DOWNLOADS,
     MAX_UPLOADS,
 };
-use crate::pictures::{PictureError, PictureHash};
 use crate::state::{Change, Row};
-use crate::transfer::worker::{self, Hashed, StreamFailure, Token, Wanted, WantedInline};
+use crate::transfer::worker::{self, Hashed, StreamFailure, Token, Wanted};
 use crate::transfer::{
     DownloadMachine, NewUpload, Transfer, TransferError, TransferId, TransferKind, TransferStatus,
     UploadMachine, UploadSource, UploadStep,
 };
+
+mod announce;
+mod attempt;
+mod output;
 
 /// Where the answer to a command of the transfers goes.
 pub(crate) type TransferReply = oneshot::Sender<Result<TransferId, TransferError>>;
@@ -64,50 +65,6 @@ pub(crate) enum TransferCommand {
         id: TransferId,
         reply: oneshot::Sender<bool>,
     },
-}
-
-/// What a step of a transfer reports when it ends.
-pub(super) enum WorkerOutput {
-    /// The source of an upload was read.
-    Hashed {
-        id: TransferId,
-        attempt: u64,
-        result: Result<Hashed, TransferError>,
-    },
-    /// An upload stream ended.
-    Uploaded {
-        id: TransferId,
-        attempt: u64,
-        result: Result<v2::Attachment, StreamFailure>,
-    },
-    /// A download ended.
-    Downloaded {
-        id: TransferId,
-        attempt: u64,
-        result: Result<(), StreamFailure>,
-    },
-    /// A step that was cancelled has stopped and cleaned up.
-    Cancelled { id: TransferId },
-    /// A fetch of an attachment into memory ended.
-    Inline {
-        wanted: WantedInline,
-        result: Result<Bytes, StreamFailure>,
-    },
-    /// The user's profile picture was sent, or not.
-    Picture {
-        reply: Option<oneshot::Sender<Result<(), PictureError>>>,
-        result: Result<(), PictureError>,
-    },
-    /// A look at the disk for profile pictures ended: what it found, by
-    /// hash.
-    KeptPictures { found: Vec<(PictureHash, Bytes)> },
-    /// A look at the disk for an attachment that is shown in place ended.
-    KeptInline {
-        wanted: WantedInline,
-        found: Option<Bytes>,
-    },
-    /// A helper that has nothing to report.
-    Quiet,
 }
 
 struct Upload {
@@ -174,17 +131,19 @@ impl Entry {
 
     /// The row as it is published.
     fn row(&self, id: TransferId, connected: bool, shown: u64) -> Transfer {
-        let (kind, status) = match &self.kind {
+        let (kind, path, status) = match &self.kind {
             Kind::Upload(upload) => (
                 TransferKind::Upload {
                     channel_id: upload.channel_id,
                 },
+                None,
                 upload.machine.status(connected),
             ),
             Kind::Download(download) => (
                 TransferKind::Download {
                     attachment_id: download.wanted.attachment_id,
                 },
+                Some(download.wanted.path.clone()),
                 download.machine.status(connected),
             ),
         };
@@ -200,6 +159,7 @@ impl Entry {
         Transfer {
             id,
             kind,
+            path,
             name: self.name.clone(),
             size: self.size,
             transferred,
@@ -858,64 +818,6 @@ impl SessionTask {
                     Err(StreamFailure::Failed(error)) => self.transfer_fail(id, error),
                 }
             }
-        }
-    }
-
-    /// The server answered `BeginUpload`.
-    pub(super) fn upload_announced(
-        &mut self,
-        id: TransferId,
-        attempt: u64,
-        result: Result<Response, RequestError>,
-    ) {
-        let token = match result {
-            Ok(Response {
-                payload: Some(Payload::BeginUpload(announced)),
-                ..
-            }) => <[u8; UPLOAD_TOKEN_LEN]>::try_from(announced.token.as_ref())
-                .map_err(|_| TransferError::Malformed),
-            Ok(_) => Err(TransferError::Malformed),
-            // The request never reached the server, or its answer never
-            // came back: the announcement is made again on the next
-            // connection.
-            Err(RequestError::Disconnected | RequestError::NotConnected) => {
-                if let Some(Entry {
-                    kind: Kind::Upload(upload),
-                    attempt: current,
-                    ..
-                }) = self.transfers.rows.get_mut(&id)
-                    && *current == attempt
-                {
-                    upload.machine.disconnected();
-                    self.transfer_row(id);
-                }
-                return;
-            }
-            Err(error) => Err(TransferError::Refused(error)),
-        };
-        let current = self
-            .transfers
-            .rows
-            .get_mut(&id)
-            .filter(|entry| entry.attempt == attempt && !entry.removing);
-        let Some(entry) = current else {
-            // The upload was cancelled meanwhile: the server is told.
-            if let Ok(token) = token
-                && self.transfers.orphans.len() < MAX_UPLOADS
-            {
-                self.transfers.orphans.push(token);
-            }
-            return;
-        };
-        match token {
-            Ok(token) => {
-                if let Kind::Upload(upload) = &mut entry.kind {
-                    upload.token = Some(token);
-                    upload.machine.announced();
-                }
-                self.transfer_row(id);
-            }
-            Err(error) => self.transfer_fail(id, error),
         }
     }
 

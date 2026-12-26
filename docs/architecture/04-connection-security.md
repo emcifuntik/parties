@@ -465,7 +465,7 @@ Named bounds for every buffer and queue are listed in
 
 | Secret | Where it lives in 2.0 |
 |---|---|
-| User identity key and recovery entropy | OS keystore: DPAPI-backed credential on Windows, Keychain on macOS and iOS. Never in the SQLite file. Viewing the recovery phrase asks for OS-level user presence where available |
+| User identity key and recovery entropy | OS keystore: DPAPI-backed credential on Windows, Keychain on macOS and iOS; on Android a file of the application's own, sealed with AES-GCM under a key that Android's Keystore does not hand out, readable once the phone was unlocked after its start and left out of backups. Never in the SQLite file. Viewing the recovery phrase asks for OS-level user presence where available |
 | User identity key kept in a passkey | In the passkey provider, and in the OS keystore of each device after its first unlock there, like a software key. The passkey is a copy against loss, not extra protection. See [13](13-profiles-access-and-hardware-keys.md) section 7.3 |
 | Server pins, preferences | Client database (not secret, integrity matters) |
 | Saved join passwords | Not stored; membership replaces them |

@@ -43,17 +43,32 @@ pub enum Kind {
     },
     /// The standard library of Rust.
     Std,
+    /// What does not come through cargo and is in the package all the same.
+    Beside {
+        /// The package URL, with the version.
+        purl: Option<String>,
+    },
+    /// A work inside of a Java library.
+    JavaWork {
+        /// The library: its group with its name, and its version.
+        inside: Id,
+    },
 }
 
-/// Everything of other people in `linked`, by name, each with the texts of
-/// its licence.
+/// Everything of other people in `linked`, and what is `beside` it, by name,
+/// each with the texts of its licence.
 ///
 /// # Errors
 ///
 /// A [`ReleaseError`] that names every crate whose text is missing, or that a
 /// table of [`super::known`] does not fit any more.
-pub fn parts(linked: &Linked, toolchain: &Toolchain) -> Result<Vec<Part>, ReleaseError> {
+pub fn parts(
+    linked: &Linked,
+    toolchain: &Toolchain,
+    beside: &[Part],
+) -> Result<Vec<Part>, ReleaseError> {
     let mut parts = vec![standard_library(toolchain)?];
+    parts.extend_from_slice(beside);
     let mut wrong = Vec::new();
     for (id, one) in &linked.crates {
         if !one.ours {
@@ -111,7 +126,9 @@ fn of_crate(id: &Id, one: &Crate) -> Result<Part, ReleaseError> {
         found.extend(licences);
         texts.push(text);
     }
-    let by_hand = WITHOUT_TEXT.iter().find(|known| known.name == one.name);
+    let by_hand = WITHOUT_TEXT
+        .iter()
+        .find(|known| known.name == one.name && one.version.starts_with(known.version));
     match (licence.satisfied_by(&found), by_hand) {
         (true, None) => {}
         (true, Some(_)) => {
@@ -239,7 +256,7 @@ fn licence_files(folder: &Path, inside: &str) -> Result<Vec<String>, ReleaseErro
 }
 
 /// Reads a text: UTF-8, or Latin-1 as some old licence files are.
-fn read_text(path: &Path) -> Result<String, ReleaseError> {
+pub(super) fn read_text(path: &Path) -> Result<String, ReleaseError> {
     let bytes = fs::read(path).map_err(file(path))?;
     let text = String::from_utf8(bytes)
         .unwrap_or_else(|error| error.into_bytes().into_iter().map(char::from).collect());
@@ -247,7 +264,7 @@ fn read_text(path: &Path) -> Result<String, ReleaseError> {
 }
 
 /// The text with one kind of line end, and without what nobody sees.
-fn tidy(text: &str) -> String {
+pub(super) fn tidy(text: &str) -> String {
     let text = text.trim_start_matches('\u{feff}').replace('\u{c}', "");
     let lines: Vec<_> = text.lines().map(str::trim_end).collect();
     lines.join("\n").trim_matches('\n').to_owned()

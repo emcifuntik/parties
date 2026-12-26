@@ -708,7 +708,7 @@ async fn the_join_codes_page_lists_creates_and_revokes() {
         .await;
     let created = state.party_admin.join_codes.created.expect("the panel");
     assert_eq!(created.code, whole.to_code().as_str());
-    assert_eq!(created.lines().concat(), created.code);
+    assert_eq!(created.lines().concat(), *created.code);
     assert_eq!(created.validity, "Works once.");
     assert_eq!(
         created.link,

@@ -125,7 +125,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -134,7 +133,7 @@ use parties_core::{
     CameraPreviewState, Change, ChatError, Connect, ConnectError, DeviceChoice, DeviceId,
     EncoderSurvey, Engine, MessageKey, NewMessage, PictureHash, PictureLookup, PlatformServices,
     RequestError, SearchQuery, SessionHandle, SessionId, SessionState, ShareKind as VideoKind,
-    TransferId, TrustPrompt, Update, VideoDiagnostics, VideoError, VideoFrames,
+    Update, VideoDiagnostics, VideoError, VideoFrames,
 };
 use parties_identity::PhraseV2;
 use parties_proto::bytes::Bytes;
@@ -173,7 +172,7 @@ use super::text;
 use super::updates::Told;
 use super::video::{FreezeBook, UndecodableBook};
 use super::view::{Owned, ViewState};
-use super::{ApplyOn, FileRequest, LiveOptions};
+use super::{ApplyOn, LiveOptions};
 use crate::commands::Command;
 use crate::model::Picture;
 use crate::view_model::{FullPixels, ShareThumbnail, ShellModel, StreamSurface};
@@ -182,6 +181,7 @@ use lurq::images::ImageData;
 
 mod attach;
 mod attention;
+mod files;
 mod full_picture;
 mod key_links;
 mod key_tasks;
@@ -193,18 +193,21 @@ mod previews;
 mod requests;
 mod run;
 mod surfaces;
+mod tasks;
 mod thumbnails;
+mod trust;
 mod updates;
+mod voice;
 
-pub(super) use self::full_picture::keep_viewer;
-pub(super) use self::lookup::keep_lookup;
-pub(super) use self::pictures::{keep_camera_preview, keep_pictures};
-use self::previews::PreviewBook;
-pub(super) use self::previews::keep_previews;
-pub(super) use self::run::{EffectQueues, Places, effect_queues, run_effects};
+use self::full_picture::keep_viewer;
+use self::lookup::keep_lookup;
+use self::pictures::{keep_camera_preview, keep_pictures};
+use self::previews::{PreviewBook, keep_previews};
+pub(super) use self::run::{EffectQueues, Places, effect_queues};
+pub(super) use self::tasks::start_tasks;
 pub use self::thumbnails::ThumbnailCounters;
-use self::thumbnails::WantedThumbnail;
-pub(super) use self::thumbnails::keep_thumbnails;
+use self::thumbnails::{WantedThumbnail, keep_thumbnails};
+use self::trust::TrustSlot;
 
 /// Writes the display name the user typed at the first run.
 fn set_display_name(store: &mut Store, name: String) -> Result<(), String> {
@@ -375,14 +378,6 @@ impl SessionStills {
     }
 }
 
-/// A trust prompt the engine waits with, and where its answer goes.
-struct PendingTrust {
-    prompt: Box<TrustPrompt>,
-    /// The party of the list the connect was for; `None` for a connect of
-    /// the join dialog.
-    party: Option<u64>,
-}
-
 thread_local! {
     /// The commands that arrived on this thread while a turn of it was
     /// still applying its state; `None` outside a turn.
@@ -408,7 +403,7 @@ pub(super) struct Shared {
     /// A turn changed what the window shows and did not apply it: the
     /// window's thread does, in `pump`.
     unapplied: AtomicBool,
-    trust: Mutex<Option<PendingTrust>>,
+    trust: TrustSlot,
     /// The request to a passkey or a security key, and what is left of
     /// the one before.
     keys: keys::KeyRequests,
@@ -591,7 +586,7 @@ impl Shared {
             changed: Notify::new(),
             timer: Notify::new(),
             unapplied: AtomicBool::new(false),
-            trust: Mutex::new(None),
+            trust: TrustSlot::default(),
             keys: keys::KeyRequests::default(),
             row_reads: AtomicU64::new(0),
             meter_shown: AtomicBool::new(false),
@@ -700,7 +695,7 @@ impl Shared {
     }
 
     /// A turn that does not come from the window's thread.
-    fn background(self: &Arc<Self>, model: &ShellModel, input: Input) {
+    pub(super) fn background(self: &Arc<Self>, model: &ShellModel, input: Input) {
         let apply = match self.options.apply {
             ApplyOn::Driver => Apply::FromAnotherThread,
             ApplyOn::Pump => Apply::Later,
@@ -827,7 +822,7 @@ impl Shared {
                 // as long as the field holds that text.
                 if let Some(dialog) = &mut core.view.join {
                     link.clone_into(&mut dialog.code);
-                    core.view.join_unasked = Some(link.trim().to_owned());
+                    core.view.join_unasked = Some(link.trim().to_owned().into());
                 }
                 Vec::new()
             }
@@ -1472,20 +1467,15 @@ impl Shared {
         engine.session(Self::session_id(engine, session)?)
     }
 
-    /// Asks the shell for files. The shell may show a dialog and block for
-    /// as long as the user takes: it is called on the blocking pool.
-    /// `None` when the shell gave the core no way to ask.
-    async fn ask_files(&self, request: FileRequest) -> Option<Vec<PathBuf>> {
-        let files = self.options.files.clone()?;
-        tokio::task::spawn_blocking(move || files(&request))
-            .await
-            .ok()
-    }
-
     /// Runs one call of a chat. Returns what it led to, when the window
     /// has something to do about it: what a call changes in the chat
     /// arrives as state.
-    async fn chat(self: &Arc<Self>, engine: &Engine, ask: ChatAsk) -> Option<Outcome> {
+    async fn chat(
+        self: &Arc<Self>,
+        model: &ShellModel,
+        engine: &Engine,
+        ask: ChatAsk,
+    ) -> Option<Outcome> {
         let ChatAsk { chat, call } = ask;
         let channel = chat.channel;
         let done = |done: ChatDone| Some(Outcome::Chat { chat, done });
@@ -1526,13 +1516,7 @@ impl Shared {
                 .rev()
                 .find(|key| key.get() == number)
         };
-        let transfer_of = |number: u64| -> Option<TransferId> {
-            session
-                .state()
-                .transfers
-                .ids()
-                .find(|id| id.get() == number)
-        };
+        let transfer_of = |number: u64| files::transfer_of(&session, number);
         match call {
             ChatCall::LoadOlder => session
                 .load_older(channel)
@@ -1656,10 +1640,11 @@ impl Shared {
                     .map(|found| found.messages);
                 done(ChatDone::Found { query, result })
             }
-            call @ (ChatCall::Attach
+            call @ (ChatCall::Attach { .. }
             | ChatCall::AttachFiles { .. }
             | ChatCall::AttachPicture { .. }) => {
-                self.attach(&session, chat, call).await.and_then(done)
+                let attached = self.attach(model, &session, chat, call).await;
+                attached.and_then(done)
             }
             ChatCall::CancelTransfer(number) => {
                 if let Some(id) = transfer_of(number) {
@@ -1668,21 +1653,8 @@ impl Shared {
                 None
             }
             ChatCall::Download { attachment, again } => {
-                // The name an attachment has is shown to the shell as a
-                // suggestion and nothing else: where the file goes is what
-                // the user chose there.
-                let request = FileRequest::Save {
-                    name: attachment.name.clone(),
-                };
-                let path = self.ask_files(request).await?.into_iter().next()?;
-                if let Some(id) = again.and_then(transfer_of) {
-                    session.cancel_transfer(id).await;
-                }
-                session
-                    .download(&attachment, path)
+                self.save_attachment(chat, &session, &attachment, again)
                     .await
-                    .err()
-                    .and_then(|error| done(ChatDone::NotSaved(error)))
             }
         }
     }
@@ -1726,7 +1698,7 @@ impl Shared {
     }
 
     /// A turn that reads the state of every session.
-    fn refresh_sessions(self: &Arc<Self>, model: &ShellModel) {
+    pub(super) fn refresh_sessions(self: &Arc<Self>, model: &ShellModel) {
         self.background(model, Input::Sessions);
     }
 
@@ -1799,16 +1771,15 @@ impl Shared {
             Ok(Connect::Connected(session)) => session,
             Err(ConnectError::AlreadyConnected(session)) => session,
             Ok(Connect::TrustNeeded(prompt)) => {
+                let words = prompt.words().to_string();
                 let shown = Connected::TrustNeeded {
-                    words: prompt.words().to_string(),
+                    words: words.clone(),
                     address: prompt.address().to_string(),
                     // An unknown server has said nothing the client would
                     // repeat yet.
                     name: String::new(),
                 };
-                // A prompt that was still waiting is dropped, which rejects
-                // its key.
-                *lock(&self.trust) = Some(PendingTrust { prompt, party });
+                self.trust.keep(words, prompt, party);
                 return shown;
             }
             Err(ConnectError::KeyChanged(change)) => return Connected::KeyChanged(change),
@@ -1898,7 +1869,9 @@ impl Shared {
         }
         match result {
             Ok(_) if restoring => Outcome::IdentityRestored,
-            Ok(words) => Outcome::IdentityCreated { words },
+            Ok(words) => Outcome::IdentityCreated {
+                words: words.into(),
+            },
             Err(text) => Outcome::IdentityFailed(text),
         }
     }
@@ -2021,6 +1994,7 @@ impl Shared {
                 Some(Outcome::Connect { party, result })
             }
             Effect::Join(target) => {
+                let number = target.number;
                 let result = match server_ref(&target) {
                     Ok(server) => {
                         let result = engine.connect(server).await;
@@ -2028,26 +2002,13 @@ impl Shared {
                     }
                     Err(text) => Connected::Failed(text),
                 };
-                Some(Outcome::Join { result })
+                Some(Outcome::Join { number, result })
             }
-            Effect::AnswerTrust { accept, remember } => {
-                let pending = lock(&self.trust).take();
-                let Some(PendingTrust { prompt, party }) = pending else {
-                    return accept.then(|| Outcome::Join {
-                        result: Connected::Failed(msg::trust_too_late().to_owned()),
-                    });
-                };
-                if !accept {
-                    prompt.reject();
-                    return None;
-                }
-                let result = prompt.accept(remember).await.map(Connect::Connected);
-                let result = self.connected(model, result, party).await;
-                Some(match party {
-                    Some(party) => Outcome::Connect { party, result },
-                    None => Outcome::Join { result },
-                })
-            }
+            Effect::AnswerTrust {
+                words,
+                accept,
+                remember,
+            } => self.answer_trust(model, &words, accept, remember).await,
             Effect::Reconnect { session } => {
                 if let Some(session) = Self::session_id(&engine, session) {
                     engine.reconnect(session).await;
@@ -2100,57 +2061,14 @@ impl Shared {
                 },
                 result: Self::fetch(&engine, session, page).await,
             }),
-            Effect::JoinVoice {
-                session, channel, ..
-            } => {
-                let id = Self::session_id(&engine, session)?;
-                // The room is told what this client can decode, so that
-                // those who share there pick a codec it can show.
-                // The session takes the microphone by itself once the server
-                // has confirmed the join.
-                let codecs = engine.video().decode_codecs();
-                let result = engine.session(id)?.join_voice(channel, &codecs).await;
-                result.err().map(|error| Outcome::VoiceRefused {
-                    failed: msg::failed_join_room().to_owned(),
-                    error,
-                })
-            }
-            Effect::LeaveVoice { session, .. } => {
-                let id = Self::session_id(&engine, session)?;
-                let result = engine.session(id)?.leave_voice().await;
-                result.err().map(|error| Outcome::VoiceRefused {
-                    failed: msg::failed_leave_room().to_owned(),
-                    error,
-                })
-            }
+            Effect::JoinVoice(join) => Some(self.join_room(model, &engine, join).await),
+            Effect::LeaveVoice { session, .. } => Self::leave_room(&engine, session).await,
             Effect::SetMuted { session, muted, .. } => {
-                let id = Self::session_id(&engine, session)?;
-                let result = engine.session(id)?.set_muted(muted).await;
-                result.err().map(|error| Outcome::VoiceRefused {
-                    failed: if muted {
-                        msg::failed_mute_you()
-                    } else {
-                        msg::failed_unmute_you()
-                    }
-                    .to_owned(),
-                    error,
-                })
+                Self::set_muted(&engine, session, muted).await
             }
             Effect::SetDeafened {
                 session, deafened, ..
-            } => {
-                let id = Self::session_id(&engine, session)?;
-                let result = engine.session(id)?.set_deafened(deafened).await;
-                result.err().map(|error| Outcome::VoiceRefused {
-                    failed: if deafened {
-                        msg::failed_deafen_you()
-                    } else {
-                        msg::failed_undeafen_you()
-                    }
-                    .to_owned(),
-                    error,
-                })
-            }
+            } => Self::set_deafened(&engine, session, deafened).await,
             Effect::SaveSettings(settings) => {
                 let saved = engine
                     .with_store(move |store| -> Result<(), StoreError> {
@@ -2314,7 +2232,7 @@ impl Shared {
             Effect::CheckPhrase { phrase } => {
                 // The key is derived from the words; nothing is stored.
                 let read = tokio::task::spawn_blocking(move || {
-                    let words = phrase.split_whitespace().map(str::to_lowercase).collect();
+                    let words: Vec<_> = phrase.split_whitespace().map(str::to_lowercase).collect();
                     let read = PhraseV2::parse(&phrase)
                         .map(|phrase| {
                             text::short_fingerprint(
@@ -2324,7 +2242,7 @@ impl Shared {
                             )
                         })
                         .map_err(text::phrase_error_text);
-                    (words, read)
+                    (words.into(), read)
                 })
                 .await
                 .ok()?;
@@ -2333,10 +2251,13 @@ impl Shared {
                     read: read.1,
                 })
             }
-            Effect::RestoreIdentity { phrase } => {
-                Some(self.store_identity(model, None, Some(phrase)).await)
+            Effect::RestoreIdentity { phrase } => Some(
+                self.store_identity(model, None, Some(phrase.into_inner()))
+                    .await,
+            ),
+            Effect::RestoreSecret { phrase } => {
+                Some(self.restore_secret(model, phrase.into_inner()).await)
             }
-            Effect::RestoreSecret { phrase } => Some(self.restore_secret(model, phrase).await),
             Effect::AskKey { request, ask } => {
                 self.ask_a_key(model, request, ask).await;
                 None
@@ -2406,20 +2327,8 @@ impl Shared {
             }
             Effect::Copy { text, said } => self.copy(&text, said),
             Effect::OpenLink { address } => self.open_link(model, address).await,
-            Effect::Chat(ask) => self.chat(&engine, *ask).await,
-            Effect::ChoosePicture => {
-                let files = self.options.files.clone()?;
-                // The shell's dialog and the read of the file both block.
-                let chosen = tokio::task::spawn_blocking(move || {
-                    match files(&FileRequest::Picture).into_iter().next() {
-                        Some(path) => picture::read(&path).map(Some),
-                        None => Ok(None),
-                    }
-                })
-                .await
-                .ok()?;
-                Some(Outcome::PictureChosen(chosen))
-            }
+            Effect::Chat(ask) => self.chat(model, &engine, *ask).await,
+            Effect::ChoosePicture => self.choose_picture().await,
             Effect::SavePicture(crop) => {
                 // Decoding and encoding take a moment: off the runtime.
                 let cut = tokio::task::spawn_blocking(move || picture::cut(&crop))
@@ -2588,7 +2497,7 @@ impl Shared {
     pub(super) fn stop(&self) -> Option<Arc<Engine>> {
         self.stop.send_replace(true);
         self.keys.end(KeyRequestId::LAST);
-        lock(&self.trust).take();
+        self.trust.clear();
         lock(&self.engine).take()
     }
 
@@ -2620,7 +2529,7 @@ impl Shared {
 /// Keeps the chat the window shows open in the engine, and no other: it
 /// closes the chat that was open and opens the one that is wanted, always
 /// the latest wish. It also tells the engine that the user types there.
-pub(super) async fn keep_chat(shared: Arc<Shared>, model: ShellModel) {
+async fn keep_chat(shared: Arc<Shared>, model: ShellModel) {
     let mut wanted = shared.chat_wanted.subscribe();
     let mut stopped = shared.stopped();
     let mut open: Option<ChatKey> = None;
@@ -2692,7 +2601,7 @@ pub(super) async fn keep_chat(shared: Arc<Shared>, model: ShellModel) {
 /// Follows what the engine keeps of pictures on disk: a turn reads it
 /// when it changed, and only while the page that shows it is in view. An
 /// engine that keeps nothing on disk has nothing to follow.
-pub(super) async fn follow_kept(shared: Arc<Shared>, model: ShellModel) {
+async fn follow_kept(shared: Arc<Shared>, model: ShellModel) {
     let Some(mut kept) = shared
         .engine()
         .and_then(|engine| engine.picture_cache().watch())
@@ -2720,7 +2629,7 @@ pub(super) async fn follow_kept(shared: Arc<Shared>, model: ShellModel) {
 
 /// Follows what the saved parties answered to the server query: the
 /// engine's state, read by a turn when it changed.
-pub(super) async fn follow_queries(shared: Arc<Shared>, model: ShellModel) {
+async fn follow_queries(shared: Arc<Shared>, model: ShellModel) {
     let Some(engine) = shared.engine() else {
         return;
     };
@@ -2743,7 +2652,7 @@ pub(super) async fn follow_queries(shared: Arc<Shared>, model: ShellModel) {
 /// one that is wanted, always the latest wish ([`watch_steps`]). And it
 /// keeps the pictures of that stream on only while somebody can see them:
 /// off, the stream stays watched and its sound goes on.
-pub(super) async fn keep_stream(shared: Arc<Shared>, model: ShellModel) {
+async fn keep_stream(shared: Arc<Shared>, model: ShellModel) {
     let mut wanted = shared.stream_wanted.subscribe();
     let mut stopped = shared.stopped();
     // The stream that was last asked for, watched or not.
@@ -2855,7 +2764,7 @@ pub(super) async fn keep_stream(shared: Arc<Shared>, model: ShellModel) {
 /// are told to stop sending it. A camera that cannot be watched (the
 /// party refused, the stream just ended) simply has no picture: the
 /// screen it belongs to is what the user opened, and stays.
-pub(super) async fn keep_camera(shared: Arc<Shared>) {
+async fn keep_camera(shared: Arc<Shared>) {
     let mut wanted = shared.camera_wanted.subscribe();
     let mut stopped = shared.stopped();
     // The camera that was last asked for, watched or not.
@@ -2924,7 +2833,7 @@ pub(super) async fn keep_camera(shared: Arc<Shared>) {
 /// Nothing is waited for beyond the engine taking the list, and nothing
 /// comes back here: a still that arrived is in the state of its session,
 /// which starts a turn as every change of it does.
-pub(super) async fn keep_stills(shared: Arc<Shared>) {
+async fn keep_stills(shared: Arc<Shared>) {
     let mut wanted = shared.stills_wanted.subscribe();
     let mut stopped = shared.stopped();
     // What each session was last told, by session: only sessions that
@@ -2970,7 +2879,7 @@ pub(super) async fn keep_stills(shared: Arc<Shared>) {
 /// Asks the engine once which encoders this machine has, and gives the
 /// window what it found: the engine looks on its blocking pool, which may
 /// take a moment on a machine with hardware encoders.
-pub(super) async fn follow_encoders(shared: Arc<Shared>, model: ShellModel) {
+async fn follow_encoders(shared: Arc<Shared>, model: ShellModel) {
     let Some(engine) = shared.engine() else {
         return;
     };
@@ -2994,7 +2903,7 @@ pub(super) async fn follow_encoders(shared: Arc<Shared>, model: ShellModel) {
 /// turn. While nothing of the diagnostics is on show this task waits for
 /// the wish to change and does nothing else, and the engine is told that
 /// nobody looks, so that it samples nothing for them either.
-pub(super) async fn keep_diagnostics(shared: Arc<Shared>, model: ShellModel) {
+async fn keep_diagnostics(shared: Arc<Shared>, model: ShellModel) {
     let Some(engine) = shared.engine() else {
         return;
     };
@@ -3058,7 +2967,7 @@ pub(super) async fn keep_diagnostics(shared: Arc<Shared>, model: ShellModel) {
 
 /// Follows the audio of the engine: its state through a turn, its level
 /// on the level's own path.
-pub(super) async fn follow_audio(shared: Arc<Shared>, model: ShellModel) {
+async fn follow_audio(shared: Arc<Shared>, model: ShellModel) {
     let Some(engine) = shared.engine() else {
         return;
     };
@@ -3081,7 +2990,7 @@ pub(super) async fn follow_audio(shared: Arc<Shared>, model: ShellModel) {
 }
 
 /// Follows the engine and its sessions, and the clock of the notices.
-pub(super) async fn follow(shared: Arc<Shared>, model: ShellModel) {
+async fn follow(shared: Arc<Shared>, model: ShellModel) {
     let Some(engine) = shared.engine() else {
         return;
     };

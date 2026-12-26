@@ -3,13 +3,9 @@
 use core::time::Duration;
 use std::sync::Arc;
 
-use parties_core::{
-    ConnectionState, DisconnectReason, KeyChange, NamedKey, Removal, RemovalKind, RequestError,
-};
-use parties_identity::KeyHash;
+use parties_core::{ConnectionState, DisconnectReason, Removal, RemovalKind, RequestError};
 use parties_perm::Permissions;
 use parties_proto::v2::{self, ChannelKind, delete_overwrite, overwrite::Target};
-use parties_store::Timestamp;
 
 use super::super::effect::{Answer, Connected, Outcome, PageKind, Rows};
 use super::super::project::project;
@@ -21,9 +17,9 @@ use super::super::testing::{
 use super::*;
 use crate::commands::AdminCommand;
 use crate::model::{
-    AppSwitch, AuditFilter, CodeFilter, HotkeyAction, JoinHolds, KeyChord, KeyName, ListField,
-    MemberFilter, NicknameOf, OverrideState, PickPurpose, Picture, RoleColor, RoleId, SettingsPage,
-    ShareKind, StreamSource, ToastKind, UserId,
+    AppSwitch, AuditFilter, CodeFilter, HotkeyAction, KeyChord, KeyName, ListField, MemberFilter,
+    NicknameOf, OverrideState, PickPurpose, Picture, RestoreMethod, RoleColor, RoleId,
+    SettingsPage, ShareKind, StreamSource, ToastKind, TrustKind, UserId,
 };
 use crate::theme::LightId;
 
@@ -219,526 +215,6 @@ fn retrying_a_lost_session_asks_it_to_come_back_now() {
             session: SessionKey(1)
         }]
     );
-}
-
-// --- The join dialog and the trust dialog ---
-
-/// The join code of Night Shift as a person is handed it.
-fn night_code() -> String {
-    join_code(Some("K7QMD-4XR2P")).to_code().as_str().to_owned()
-}
-
-#[test]
-fn the_join_dialog_takes_one_code_and_joins_with_it_alone() {
-    let sources = sources(vec![]);
-    let mut view = ViewState::new(true, "Mila");
-    // Home has no field of its own: the dialog opens empty.
-    go(&mut view, &sources, Command::JoinWithCode);
-    let dialog = view.join.clone().expect("the dialog is open");
-    assert_eq!((dialog.code.as_str(), dialog.name.as_str()), ("", "Mila"));
-    assert_eq!(dialog.holds, JoinHolds::Nothing);
-
-    // Less than a code joins nothing, and so does what is none: what is
-    // wrong stands under the field, and nothing is sent.
-    view.join.as_mut().unwrap().code = "FRE0g".to_owned();
-    assert!(go(&mut view, &sources, Command::ContinueJoin).is_empty());
-    assert_eq!(view.join.as_ref().unwrap().holds, JoinHolds::Unfinished);
-    assert!(!view.joining);
-    let other_start = format!("Q{}", &night_code()[1..]);
-    for (text, said) in [
-        ("night.example.org", target::an_address()),
-        (other_start.as_str(), target::other_start()),
-    ] {
-        view.join.as_mut().unwrap().code = text.to_owned();
-        assert!(go(&mut view, &sources, Command::ContinueJoin).is_empty());
-        assert_eq!(
-            view.join.as_ref().unwrap().holds,
-            JoinHolds::Invalid {
-                reason: said.to_owned()
-            }
-        );
-        assert!(!view.joining);
-    }
-
-    // Case is part of a code: typed back in lower case it is none.
-    let code = night_code();
-    view.join.as_mut().unwrap().code = code.to_lowercase();
-    assert!(go(&mut view, &sources, Command::ContinueJoin).is_empty());
-    assert!(matches!(
-        view.join.as_ref().unwrap().holds,
-        JoinHolds::Invalid { .. }
-    ));
-
-    // A whole code, as a message wrapped it and with a space around it:
-    // it is all the dialog needs.
-    let wrapped = format!("{}\n{}", &code[..25], &code[25..]);
-    view.join.as_mut().unwrap().code = format!(" {wrapped} ");
-    let effects = go(&mut view, &sources, Command::ContinueJoin);
-    assert_eq!(
-        effects,
-        [Effect::Join(JoinTarget {
-            code: wrapped,
-            name: None,
-            new_key: false,
-        })]
-    );
-    let dialog = view.join.as_ref().unwrap();
-    assert_eq!(
-        dialog.holds,
-        JoinHolds::Party {
-            address: "night.example.org:7800".to_owned(),
-            admits: true,
-        }
-    );
-    assert_eq!(
-        (dialog.error.as_ref(), &dialog.server),
-        (None, &JoinServer::Looking)
-    );
-    // One attempt at a time.
-    assert!(go(&mut view, &sources, Command::ContinueJoin).is_empty());
-    // The code is a credential: it is in no debug output of the effect.
-    assert!(!format!("{effects:?}").contains(&code[..11]));
-
-    go(&mut view, &sources, Command::CancelJoin);
-    assert_eq!(view.join, None);
-}
-
-#[test]
-fn a_name_for_this_party_only_goes_with_the_join() {
-    let sources = sources(vec![]);
-    let mut view = ViewState::new(true, "Mila");
-    go(&mut view, &sources, Command::JoinWithCode);
-    let dialog = view.join.as_mut().unwrap();
-    dialog.code = night_code();
-    dialog.name = " Night Owl ".to_owned();
-    match &go(&mut view, &sources, Command::ContinueJoin)[..] {
-        [Effect::Join(target)] => {
-            assert_eq!(target.name.as_deref(), Some("Night Owl"));
-            assert_eq!(target.code, night_code());
-        }
-        other => panic!("a join was expected, not {other:?}"),
-    }
-}
-
-/// A join dialog that has just been sent off.
-fn joining() -> (ViewState, Sources) {
-    let sources = sources(vec![]);
-    let mut view = ViewState::new(true, "Mila");
-    go(&mut view, &sources, Command::JoinWithCode);
-    view.join.as_mut().unwrap().code = night_code();
-    assert_eq!(go(&mut view, &sources, Command::ContinueJoin).len(), 1);
-    (view, sources)
-}
-
-fn trust_needed() -> Connected {
-    Connected::TrustNeeded {
-        words: "amber vessel orbit lunar candle river".to_owned(),
-        address: "night.example.org:7800".to_owned(),
-        name: String::new(),
-    }
-}
-
-#[test]
-fn a_join_code_leads_into_its_party_without_a_question_about_the_key() {
-    let (mut view, _) = joining();
-    // The party admits the session: the window enters it. Nobody was
-    // asked to compare anything.
-    let connected = one_party();
-    let effects = settle(
-        &mut view,
-        &connected,
-        Outcome::Join {
-            result: Connected::Session { party: Some(1) },
-        },
-        NOW,
-    );
-    assert!(effects.is_empty());
-    assert_eq!(view.trust, None);
-    assert_eq!(view.view, View::Party(PartyId(1)));
-    assert_eq!(view.front, Some(1));
-    assert_eq!(view.join, None);
-}
-
-/// The server at the address of the code presents another key than the
-/// code names: the dialog says that it is the key, and that nothing was
-/// sent. No dialog offers to trust the other key.
-#[test]
-fn a_server_with_another_key_than_the_code_names_is_refused_in_words() {
-    let (mut view, sources) = joining();
-    let change = KeyChange {
-        // The key came with the code, named by its hash: the client had
-        // no pin for it, and never held the key.
-        trusted: NamedKey::Hash(KeyHash::of(&key(1))),
-        presented_key: key(2),
-        pinned_at: None,
-    };
-    assert!(change.came_with_the_code());
-    assert_eq!(change.pinned_words(), None);
-    let effects = settle(
-        &mut view,
-        &sources,
-        Outcome::Join {
-            result: Connected::KeyChanged(change),
-        },
-        NOW,
-    );
-    assert!(effects.is_empty());
-    assert_eq!(view.trust, None, "nothing to trust, and nothing to compare");
-    let dialog = view.join.as_ref().expect("the join dialog stays");
-    assert_eq!(dialog.error.as_deref(), Some(settle::other_key()));
-    assert!(settle::other_key().contains("another key than this join code names"));
-    assert!(settle::other_key().contains("Nothing was sent"));
-    assert_eq!(dialog.server, JoinServer::Unknown);
-    assert!(!view.joining);
-    assert_eq!(view.view, View::Home);
-
-    // The code names the key the client has pinned for a party of its
-    // list, and the server presents another: that is the changed key of a
-    // saved party, and has its own dialog.
-    let (mut view, sources) = joining();
-    let change = KeyChange {
-        trusted: NamedKey::Key(key(1)),
-        pinned_at: Some(Timestamp::from_unix_millis(1_773_446_400_000)),
-        ..change
-    };
-    assert!(!change.came_with_the_code());
-    settle(
-        &mut view,
-        &sources,
-        Outcome::Join {
-            result: Connected::KeyChanged(change),
-        },
-        NOW,
-    );
-    let trust = view.trust.clone().expect("the dialog of a changed key");
-    let TrustKind::KeyChanged { known, .. } = &trust.kind else {
-        panic!("a changed key was expected, not {:?}", trust.kind);
-    };
-    assert_eq!(
-        known,
-        &key(1).fingerprint().words().to_string(),
-        "the pin is a whole key, and has its words"
-    );
-    assert_eq!(trust.address, "night.example.org:7800");
-    assert_eq!(view.join, None);
-}
-
-/// A join code pasted on purpose names another key than the one this
-/// device trusts for the party at its address: both keys are shown, and
-/// "Trust the new key" joins with the code again, letting the pin give
-/// way. Cancel leaves the pin and the dialog as they were.
-#[test]
-fn a_code_that_names_a_new_key_offers_to_trust_it() {
-    let (mut view, _) = joining();
-    let sources = sources(vec![(1, "Night", None)]);
-    let named = KeyHash::of(&key(2));
-    let effects = settle(
-        &mut view,
-        &sources,
-        Outcome::Join {
-            result: Connected::CodeNamesNewKey {
-                known: key(1).fingerprint(),
-                named: NamedKey::Hash(named),
-            },
-        },
-        NOW,
-    );
-    assert!(effects.is_empty(), "nothing is trusted without the user");
-    let trust = view.trust.clone().expect("the question");
-    assert_eq!(trust.party_name, "Night");
-    assert_eq!(trust.address, "night.example.org:7800");
-    assert_eq!(
-        trust.kind,
-        TrustKind::NewKeyInCode {
-            known: key(1).fingerprint().words().to_string(),
-            named: named.to_string(),
-        }
-    );
-    assert!(view.join.is_some(), "the join dialog stays under it");
-    assert!(!view.joining);
-
-    // Cancel: nothing is sent, and the code stays in the dialog.
-    assert!(go(&mut view, &sources, Command::CancelTrust).is_empty());
-    assert_eq!(view.trust, None);
-    assert_eq!(view.join.as_ref().unwrap().code, night_code());
-
-    // "Join" again, and yes: the same code, this time letting the pin
-    // give way.
-    assert_eq!(go(&mut view, &sources, Command::ContinueJoin).len(), 1);
-    settle(
-        &mut view,
-        &sources,
-        Outcome::Join {
-            result: Connected::CodeNamesNewKey {
-                known: key(1).fingerprint(),
-                named: NamedKey::Hash(named),
-            },
-        },
-        NOW,
-    );
-    assert_eq!(
-        go(&mut view, &sources, Command::TrustParty),
-        [Effect::Join(JoinTarget {
-            code: night_code(),
-            name: None,
-            new_key: true,
-        })]
-    );
-    assert_eq!(view.trust, None);
-    assert!(view.joining);
-}
-
-/// A join code never leaves a key for the user to judge. Should the engine
-/// ask all the same, the key is turned down and the dialog says so.
-#[test]
-fn a_question_about_a_key_is_never_put_to_someone_who_joins_with_a_code() {
-    let (mut view, sources) = joining();
-    let effects = settle(
-        &mut view,
-        &sources,
-        Outcome::Join {
-            result: trust_needed(),
-        },
-        NOW,
-    );
-    assert_eq!(
-        effects,
-        [Effect::AnswerTrust {
-            accept: false,
-            remember: false
-        }]
-    );
-    assert_eq!(view.trust, None);
-    assert!(view.join.as_ref().expect("the dialog").error.is_some());
-    assert!(!view.joining);
-}
-
-#[test]
-fn a_code_the_party_refuses_is_said_in_the_dialog() {
-    let (mut view, sources) = joining();
-    settle(
-        &mut view,
-        &sources,
-        Outcome::Join {
-            result: Connected::JoinRequired {
-                server_key: key(1),
-                name: "Night Shift".to_owned(),
-            },
-        },
-        NOW,
-    );
-    let dialog = view.join.clone().expect("the join dialog stays");
-    assert_eq!(dialog.code, night_code());
-    assert_eq!(
-        dialog.server,
-        JoinServer::Found {
-            name: "Night Shift".to_owned(),
-            online: None,
-            needs_code: false,
-        }
-    );
-    assert_eq!(
-        dialog.error.as_deref(),
-        Some("This code was already used or has expired.")
-    );
-    // Another code is another attempt.
-    view.join.as_mut().unwrap().code = join_code(Some("B9RLC-5WD7N")).to_code().as_str().to_owned();
-    assert!(matches!(
-        &go(&mut view, &sources, Command::ContinueJoin)[..],
-        [Effect::Join(_)]
-    ));
-
-    // A code that only says where the party is, at a party that asks new
-    // people for a join code: the refusal says what is missing.
-    let mut view = ViewState::new(true, "Mila");
-    go(&mut view, &sources, Command::JoinWithCode);
-    view.join.as_mut().unwrap().code = join_code(None).to_code().as_str().to_owned();
-    assert_eq!(go(&mut view, &sources, Command::ContinueJoin).len(), 1);
-    assert_eq!(
-        view.join.as_ref().unwrap().holds,
-        JoinHolds::Party {
-            address: "night.example.org:7800".to_owned(),
-            admits: false,
-        }
-    );
-    settle(
-        &mut view,
-        &sources,
-        Outcome::Join {
-            result: Connected::JoinRequired {
-                server_key: key(1),
-                name: "Night Shift".to_owned(),
-            },
-        },
-        NOW,
-    );
-    let dialog = view.join.as_ref().expect("the join dialog stays");
-    assert_eq!(
-        dialog.error.as_deref(),
-        Some("This party needs a join code that admits you.")
-    );
-    assert_eq!(
-        dialog.server,
-        JoinServer::Found {
-            name: "Night Shift".to_owned(),
-            online: None,
-            needs_code: true,
-        }
-    );
-}
-
-#[test]
-fn a_join_the_user_gave_up_opens_nothing_when_it_ends() {
-    // The party lets the session in after the dialog was closed: it is in
-    // the list, and the window stays where it is.
-    let (mut view, sources) = joining();
-    go(&mut view, &sources, Command::CancelJoin);
-    let effects = settle(
-        &mut view,
-        &one_party(),
-        Outcome::Join {
-            result: Connected::Session { party: Some(1) },
-        },
-        NOW,
-    );
-    assert!(effects.is_empty());
-    assert_eq!((view.view, view.front), (View::Home, None));
-
-    // A key that turns up for a dialog that is gone is turned down.
-    let (mut view, sources) = joining();
-    go(&mut view, &sources, Command::CancelJoin);
-    let effects = settle(
-        &mut view,
-        &sources,
-        Outcome::Join {
-            result: trust_needed(),
-        },
-        NOW,
-    );
-    assert_eq!(
-        effects,
-        [Effect::AnswerTrust {
-            accept: false,
-            remember: false
-        }]
-    );
-    assert_eq!((view.trust.as_ref(), view.join.as_ref()), (None, None));
-
-    // And a failure is said nowhere.
-    let (mut view, sources) = joining();
-    go(&mut view, &sources, Command::CancelJoin);
-    settle(
-        &mut view,
-        &sources,
-        Outcome::Join {
-            result: Connected::Failed("Nothing answers at the address of this party.".to_owned()),
-        },
-        NOW,
-    );
-    assert_eq!(view.join, None);
-    assert!(view.toasts.is_empty());
-}
-
-#[test]
-fn a_join_that_fails_says_why_in_the_dialog() {
-    let (mut view, sources) = joining();
-    settle(
-        &mut view,
-        &sources,
-        Outcome::Join {
-            result: Connected::Failed("Nothing answers at the address of this party.".to_owned()),
-        },
-        NOW,
-    );
-    let dialog = view.join.as_ref().unwrap();
-    assert_eq!(
-        dialog.error.as_deref(),
-        Some("Nothing answers at the address of this party.")
-    );
-    assert_eq!(dialog.server, JoinServer::Unknown);
-    assert!(view.toasts.is_empty());
-}
-
-#[test]
-fn a_changed_key_is_shown_and_cannot_be_trusted_here() {
-    let sources = sources(vec![(1, "Night Shift", None)]);
-    let mut view = ViewState::new(true, "Mila");
-    go(
-        &mut view,
-        &sources,
-        Command::ShowView(View::Party(PartyId(1))),
-    );
-    let change = KeyChange {
-        trusted: NamedKey::Key(key(1)),
-        presented_key: key(2),
-        pinned_at: Some(Timestamp::from_unix_millis(1_773_446_400_000)),
-    };
-    settle(
-        &mut view,
-        &sources,
-        Outcome::Connect {
-            party: 1,
-            result: Connected::KeyChanged(change),
-        },
-        NOW,
-    );
-    let trust = view.trust.clone().expect("the dialog is open");
-    assert_eq!(trust.party_name, "Night Shift");
-    match &trust.kind {
-        TrustKind::KeyChanged {
-            known,
-            trusted_since,
-            presented,
-        } => {
-            assert_eq!(
-                Some(known.clone()),
-                change.pinned_words().map(|words| words.to_string())
-            );
-            assert_eq!(presented, &change.presented_words().to_string());
-            assert_ne!(known, presented);
-            assert_eq!(trusted_since, "14 Mar 2026");
-        }
-        other => panic!("a changed key was expected, not {other:?}"),
-    }
-    assert!(view.unreachable.contains(&1));
-    // There is no "trust it anyway".
-    assert!(go(&mut view, &sources, Command::TrustParty).is_empty());
-    assert!(view.trust.is_some());
-    // Closing it answers no prompt: the engine waits with none.
-    assert!(go(&mut view, &sources, Command::CancelTrust).is_empty());
-    assert_eq!(view.trust, None);
-}
-
-#[test]
-fn a_party_of_the_list_without_a_pin_asks_and_then_opens() {
-    let sources = sources(vec![(1, "Night Shift", None)]);
-    let mut view = ViewState::new(true, "Mila");
-    go(
-        &mut view,
-        &sources,
-        Command::ShowView(View::Party(PartyId(1))),
-    );
-    settle(
-        &mut view,
-        &sources,
-        Outcome::Connect {
-            party: 1,
-            result: trust_needed(),
-        },
-        NOW,
-    );
-    assert_eq!(view.trust.as_ref().unwrap().party_name, "Night Shift");
-    go(&mut view, &sources, Command::TrustParty);
-    settle(
-        &mut view,
-        &one_party(),
-        Outcome::Connect {
-            party: 1,
-            result: Connected::Session { party: Some(1) },
-        },
-        NOW,
-    );
-    assert_eq!(view.view, View::Party(PartyId(1)));
 }
 
 // --- Channels and voice ---
@@ -1336,16 +812,19 @@ fn the_party_menu_shows_a_new_join_code_once_it_exists() {
             party: 1,
             failed: ask.failed.clone(),
             then: ask.then.clone(),
-            result: Ok(Answer::JoinCode(v2::CreateJoinCodeResult {
-                join_code: Some(v2::JoinCode {
-                    id: big,
-                    creator_id: ME,
-                    max_uses: 1,
-                    expires_at_ms: u64::try_from(NOW + 7 * 86_400_000).unwrap(),
-                    ..v2::JoinCode::default()
-                }),
-                code: created_code("K7QMD-4XR2P"),
-            })),
+            result: Ok(Answer::JoinCode(
+                v2::CreateJoinCodeResult {
+                    join_code: Some(v2::JoinCode {
+                        id: big,
+                        creator_id: ME,
+                        max_uses: 1,
+                        expires_at_ms: u64::try_from(NOW + 7 * 86_400_000).unwrap(),
+                        ..v2::JoinCode::default()
+                    }),
+                    code: created_code("K7QMD-4XR2P"),
+                }
+                .into(),
+            )),
         },
         NOW,
     );
@@ -1360,7 +839,7 @@ fn the_party_menu_shows_a_new_join_code_once_it_exists() {
     assert_eq!(code.code.len(), 56, "a name of 17 characters");
     assert_eq!(code.lines().len(), 2);
     assert!(code.lines().iter().all(|line| line.len() == 28));
-    assert_eq!(code.lines().concat(), code.code);
+    assert_eq!(code.lines().concat(), *code.code);
     assert_eq!(code.expires, "7 days");
     // One sentence in ordinary words: how often, and until when.
     assert_eq!(code.validity, "Works once, until 21 Mar 2026 12:00.");
@@ -1375,7 +854,7 @@ fn the_party_menu_shows_a_new_join_code_once_it_exists() {
     // Its text and its link can be copied from the dialog.
     assert!(matches!(
         &admin(&mut view, &sources, AdminCommand::CopyNewJoinCode)[..],
-        [Effect::Copy { text, .. }] if text == whole.to_code().as_str()
+        [Effect::Copy { text, .. }] if text.as_str() == whole.to_code().as_str()
     ));
     go(&mut view, &sources, Command::AcceptPrompt);
     assert_eq!(view.prompt, None);
@@ -2237,15 +1716,18 @@ fn a_code_made_on_the_page_is_shown_in_its_panel() {
             party: 1,
             failed: ask.failed.clone(),
             then: ask.then.clone(),
-            result: Ok(Answer::JoinCode(v2::CreateJoinCodeResult {
-                join_code: Some(v2::JoinCode {
-                    id: 31,
-                    role_ids: vec![102],
-                    max_uses: 3,
-                    ..v2::JoinCode::default()
-                }),
-                code: created_code("B9RLC-5WD7N"),
-            })),
+            result: Ok(Answer::JoinCode(
+                v2::CreateJoinCodeResult {
+                    join_code: Some(v2::JoinCode {
+                        id: 31,
+                        role_ids: vec![102],
+                        max_uses: 3,
+                        ..v2::JoinCode::default()
+                    }),
+                    code: created_code("B9RLC-5WD7N"),
+                }
+                .into(),
+            )),
         },
         NOW,
     );
@@ -2636,14 +2118,14 @@ fn the_first_run_makes_a_key_on_this_device() {
         &mut view,
         &sources,
         Outcome::IdentityCreated {
-            words: words.clone(),
+            words: words.clone().into(),
         },
         NOW,
     );
     assert_eq!(
         view.onboarding,
         Some(Onboarding::Backup(crate::model::BackupPhrase {
-            words: words.clone(),
+            words: words.clone().into(),
             written: false,
             in_passkey: false,
         }))
@@ -2668,7 +2150,7 @@ fn an_identity_comes_back_from_its_phrase() {
     let Some(Onboarding::Restore(restore)) = &mut view.onboarding else {
         panic!("the restore step is open");
     };
-    restore.phrase = "amber vessel".to_owned();
+    restore.phrase = "amber vessel".to_owned().into();
     assert!(go(&mut view, &sources, Command::RestoreIdentity).is_empty());
     assert!(matches!(
         &view.onboarding,
@@ -2680,12 +2162,12 @@ fn an_identity_comes_back_from_its_phrase() {
     let Some(Onboarding::Restore(restore)) = &mut view.onboarding else {
         unreachable!();
     };
-    restore.phrase = phrase.to_owned();
+    restore.phrase = phrase.to_owned().into();
     // The phrase is read first; nothing is stored.
     assert_eq!(
         go(&mut view, &sources, Command::RestoreIdentity),
         [Effect::CheckPhrase {
-            phrase: phrase.to_owned()
+            phrase: phrase.to_owned().into()
         }]
     );
     // The words are not a key: the step says so.
@@ -2694,7 +2176,7 @@ fn an_identity_comes_back_from_its_phrase() {
         &mut view,
         &sources,
         Outcome::PhraseChecked {
-            words: words.clone(),
+            words: words.clone().into(),
             read: Err("Word 1 is not a word of a recovery phrase.".to_owned()),
         },
         NOW,
@@ -2726,7 +2208,7 @@ fn an_identity_comes_back_from_its_phrase() {
         &mut view,
         &sources,
         Outcome::PhraseChecked {
-            words,
+            words: words.into(),
             read: Ok("71:08:BB:6E:20:91:4F:3A".to_owned()),
         },
         NOW,
@@ -2736,7 +2218,7 @@ fn an_identity_comes_back_from_its_phrase() {
     };
     assert_eq!(restore.found(), Some("71:08:BB:6E:20:91:4F:3A"));
     // Two words swapped are another phrase: it is read again.
-    restore.phrase = "b a c d e f g h i j k l".to_owned();
+    restore.phrase = "b a c d e f g h i j k l".to_owned().into();
     assert!(matches!(
         go(&mut view, &sources, Command::RestoreIdentity).as_slice(),
         [Effect::CheckPhrase { .. }]
@@ -2744,11 +2226,11 @@ fn an_identity_comes_back_from_its_phrase() {
     let Some(Onboarding::Restore(restore)) = &mut view.onboarding else {
         unreachable!();
     };
-    restore.phrase = phrase.to_owned();
+    restore.phrase = phrase.to_owned().into();
     assert_eq!(
         go(&mut view, &sources, Command::RestoreIdentity),
         [Effect::RestoreIdentity {
-            phrase: phrase.to_owned()
+            phrase: phrase.to_owned().into()
         }]
     );
 
@@ -2768,18 +2250,18 @@ fn an_identity_comes_back_from_its_phrase() {
 fn a_missing_key_takes_its_phrase_and_another_identity_asks_first() {
     let sources = one_party();
     let mut view = on_party();
-    view.onboarding = Some(Onboarding::Restore(RestoreIdentity::missing(
+    view.onboarding = Some(Onboarding::Restore(crate::model::RestoreIdentity::missing(
         "71:08:BB:6E:20:91:4F:3A".to_owned(),
     )));
     let phrase = "a b c d e f g h i j k l";
     let Some(Onboarding::Restore(restore)) = &mut view.onboarding else {
         unreachable!();
     };
-    restore.phrase = phrase.to_owned();
+    restore.phrase = phrase.to_owned().into();
     assert_eq!(
         go(&mut view, &sources, Command::RestoreIdentity),
         [Effect::RestoreSecret {
-            phrase: phrase.to_owned()
+            phrase: phrase.to_owned().into()
         }]
     );
     settle(
@@ -3010,7 +2492,7 @@ fn a_copy_says_so_once_the_text_is_on_the_clipboard() {
     assert_eq!(
         admin(&mut view, &sources, AdminCommand::CopyPartyAddress),
         [Effect::Copy {
-            text: "night.example.org:7800".to_owned(),
+            text: "night.example.org:7800".to_owned().into(),
             said: "Address copied".to_owned()
         }]
     );
@@ -3978,15 +3460,18 @@ fn with_new_code(sources: &Sources) -> (ViewState, u64) {
             party: 1,
             failed: ask.failed.clone(),
             then: ask.then.clone(),
-            result: Ok(Answer::JoinCode(v2::CreateJoinCodeResult {
-                join_code: Some(v2::JoinCode {
-                    id: old,
-                    label: "For Nadia".to_owned(),
-                    expires_at_ms: u64::try_from(NOW + 7 * 86_400_000 - 900).unwrap(),
-                    ..v2::JoinCode::default()
-                }),
-                code: created_code("K7QMD-4XR2P"),
-            })),
+            result: Ok(Answer::JoinCode(
+                v2::CreateJoinCodeResult {
+                    join_code: Some(v2::JoinCode {
+                        id: old,
+                        label: "For Nadia".to_owned(),
+                        expires_at_ms: u64::try_from(NOW + 7 * 86_400_000 - 900).unwrap(),
+                        ..v2::JoinCode::default()
+                    }),
+                    code: created_code("K7QMD-4XR2P"),
+                }
+                .into(),
+            )),
         },
         NOW,
     );
@@ -4142,12 +3627,12 @@ fn the_recovery_phrase_is_read_shown_and_gone_with_its_dialog() {
     settle(
         &mut view,
         &sources,
-        Outcome::RecoveryPhrase(Ok(words.clone())),
+        Outcome::RecoveryPhrase(Ok(words.clone().into())),
         NOW,
     );
     assert_eq!(
         view.key_dialog,
-        Some(KeyDialog::RecoveryPhrase(words.clone()))
+        Some(KeyDialog::RecoveryPhrase(words.clone().into()))
     );
     assert!(matches!(
         &go(&mut view, &sources, Command::CopyRecoveryPhrase)[..],

@@ -5,26 +5,29 @@
 use parties_core::video::{Codec, SourceError};
 use parties_core::{
     AudioSettings, Camera, CameraFormat, KeyChange, LeaveCause, MusicEnd, MusicSource, NamedKey,
-    RequestError, ServerAnswer, ShareEnd, ShareKind as VideoKind, ShareSettings, ShareSource,
-    ShareTargets, VideoError,
+    RequestError, ShareEnd, ShareKind as VideoKind, ShareSettings, ShareSource, ShareTargets,
+    VideoError,
 };
-use parties_identity::{Fingerprint, KeyHash, PublicKey};
-use parties_store::{PartyAddress, Settings};
-
-use super::source::SessionKey;
-use crate::model::{KeyReply, PartyLinkLine, Picture, PictureCrop};
+use parties_identity::{Fingerprint, PublicKey};
+use parties_store::Settings;
 
 mod answer;
 mod chat;
+mod join;
 mod key;
 mod lists;
 mod request;
+mod voice;
 
 pub use self::answer::{Answer, SettingsSave, Then};
 pub use self::chat::{Attached, ChatAsk, ChatCall, ChatDone, Draft, NotAttached};
+pub use self::join::{JoinTarget, Looked, Lookup};
 pub use self::key::{KeyAsk, KeyOutcome, KeyRequestId};
 pub use self::lists::{Page, PageKind, Rows};
 pub use self::request::PartyRequest;
+pub use self::voice::{JoinEnd, RoomJoin};
+use super::source::SessionKey;
+use crate::model::{KeyReply, PartyLinkLine, Picture, PictureCrop, Secret};
 
 /// Something outside the view state that a command asks for.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,8 +36,14 @@ pub enum Effect {
     Connect { party: u64 },
     /// Connect to what the join dialog holds.
     Join(JoinTarget),
-    /// Answer the trust prompt the engine is waiting with.
-    AnswerTrust { accept: bool, remember: bool },
+    /// Answer the trust prompt the engine is waiting with, when it is the
+    /// one about the key whose six words are `words`: another prompt may have
+    /// taken its place since the user was shown those.
+    AnswerTrust {
+        words: String,
+        accept: bool,
+        remember: bool,
+    },
     /// Ask a session to connect again now.
     Reconnect { session: SessionKey },
     /// Disconnect a session and remove it from the engine.
@@ -59,11 +68,7 @@ pub enum Effect {
         page: Page,
     },
     /// Join a voice room; the session gets the microphone.
-    JoinVoice {
-        session: SessionKey,
-        party: u64,
-        channel: u64,
-    },
+    JoinVoice(RoomJoin),
     /// Leave the voice room.
     LeaveVoice { session: SessionKey, party: u64 },
     /// Mute or unmute the user.
@@ -91,14 +96,14 @@ pub enum Effect {
     CreateIdentity { name: String },
     /// Read a recovery phrase as a key, to show its fingerprint. Nothing
     /// is stored.
-    CheckPhrase { phrase: String },
+    CheckPhrase { phrase: Secret<String> },
     /// Bring an identity back from its recovery phrase, after the user
     /// saw the fingerprint of its key.
-    RestoreIdentity { phrase: String },
+    RestoreIdentity { phrase: Secret<String> },
     /// Put the key of the identity on record back into this device's
     /// keystore from its recovery phrase. The phrase of another key is
     /// refused.
-    RestoreSecret { phrase: String },
+    RestoreSecret { phrase: Secret<String> },
     /// Ask a passkey or a hardware key for something. The system's dialog
     /// opens, or the window follows the key itself.
     AskKey { request: KeyRequestId, ask: KeyAsk },
@@ -126,7 +131,7 @@ pub enum Effect {
     Updater(super::updates::UpdaterAsk),
     /// Put a text on the clipboard, and say so with `said` once it is
     /// there. Nothing happens when the shell gave the core no clipboard.
-    Copy { text: String, said: String },
+    Copy { text: Secret<String>, said: String },
     /// Open an address in the browser of the system: one that was checked
     /// ([`parties_proto::links::is_link`]). A notice says when it did not
     /// open, also when the shell gave the core no way to.
@@ -314,66 +319,6 @@ impl Effect {
     }
 }
 
-/// What the join dialog joins with.
-#[derive(Clone, PartialEq, Eq)]
-pub struct JoinTarget {
-    /// The text of the dialog's one field, trimmed: a join code, or its
-    /// link. It names the party's address and key and, usually, the
-    /// secret that admits.
-    pub code: String,
-    /// The name the user wants in this party.
-    pub name: Option<String>,
-    /// The user chose the key the code names over the key this device
-    /// trusts for the party at its address: "Trust the new key". The pin
-    /// is replaced once the server proved the code's key.
-    pub new_key: bool,
-}
-
-/// The join code stays out of logs and test output.
-impl core::fmt::Debug for JoinTarget {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("JoinTarget")
-            .field("name", &self.name)
-            .field("new_key", &self.new_key)
-            .finish_non_exhaustive()
-    }
-}
-
-/// The party the join code in the join dialog names, to ask how it is
-/// before the user joins.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Lookup {
-    /// What the field holds, trimmed: what an answer is matched with.
-    pub text: String,
-    /// Where the party is asked.
-    pub address: PartyAddress,
-    /// The hash the code names the party's key by. An answer names the key
-    /// it is signed with: it counts when that key has this hash and the
-    /// signature holds under it. The pin of a saved party at the address
-    /// goes before it (`parties_core::Lookups::ask`).
-    pub key_hash: KeyHash,
-    /// Which time this is that the dialog asks: the same address is asked
-    /// about anew after the line about it was taken away
-    /// ([`ViewState::join_asks`](super::view::ViewState::join_asks)).
-    pub serial: u32,
-}
-
-/// What became of asking the party the join dialog names.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Looked {
-    /// It is being asked.
-    Looking,
-    /// It answered, signed by the key the code names (or the pin of the
-    /// saved party at the address).
-    Found(ServerAnswer),
-    /// Something answered with another key than the code names, or with a
-    /// signature that does not hold: whatever it says is not shown, and
-    /// the dialog says only that somebody answers.
-    OtherKey,
-    /// Nothing answered there.
-    Nobody,
-}
-
 /// The chat that is open in the window: the channel, and the session it
 /// belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -459,9 +404,11 @@ pub type ChosenPicture = (Picture, (u32, u32));
 pub enum Outcome {
     /// A connect to a party of the list ended.
     Connect { party: u64, result: Connected },
-    /// A connect of the join dialog, or the answer to a trust prompt,
-    /// ended.
-    Join { result: Connected },
+    /// The connect of the join dialog with this number ended
+    /// ([`JoinTarget::number`]).
+    Join { number: u32, result: Connected },
+    /// The user trusted a key the engine does not wait with any more.
+    TrustTooLate,
     /// A request was answered.
     Request {
         party: u64,
@@ -475,14 +422,16 @@ pub enum Outcome {
         kind: PageKind,
         result: Result<Rows, RequestError>,
     },
-    /// A voice request (join, leave, mute, deafen) was refused.
+    /// A join ended, whatever became of it.
+    JoinVoice(JoinEnd),
+    /// A voice request (leave, mute, deafen) was refused.
     VoiceRefused { failed: String, error: RequestError },
     /// The identity was made; these are the words of its recovery phrase.
-    IdentityCreated { words: Vec<String> },
+    IdentityCreated { words: Secret<Vec<String>> },
     /// The words of `phrase` were read: the fingerprint of the key they
     /// make, or why they are no phrase.
     PhraseChecked {
-        words: Vec<String>,
+        words: Secret<Vec<String>>,
         read: Result<String, String>,
     },
     /// The identity is back from its phrase.
@@ -513,7 +462,7 @@ pub enum Outcome {
     Copied { said: String },
     /// The words of the recovery phrase, or the sentence that says why
     /// they cannot be shown.
-    RecoveryPhrase(Result<Vec<String>, String>),
+    RecoveryPhrase(Result<Secret<Vec<String>>, String>),
     /// A call of the chat of a channel ended.
     Chat { chat: ChatKey, done: ChatDone },
     /// The shell handed over a picture file with its size in pixels, the
@@ -571,7 +520,10 @@ pub enum Outcome {
     Undecodable { codec: Codec },
     /// The party the join dialog names was asked how it is: `address` is
     /// the text of the field it was asked for.
-    Looked { address: String, found: Looked },
+    Looked {
+        address: Secret<String>,
+        found: Looked,
+    },
     /// The queue of effects is full: nothing of the command was done.
     Busy,
     /// Time passed.

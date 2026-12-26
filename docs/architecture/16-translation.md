@@ -12,7 +12,12 @@ file:
 | File | What it holds |
 |---|---|
 | `l10n/en/ui/*.ftl` | The window, a file per area: `chat.ftl`, `settings.ftl`, `errors.ftl` |
-| `l10n/en/desktop.ftl` | What is outside of the window: the tray, the notifications of the system |
+| `l10n/en/shell.ftl` | What is outside of the window on every system: the notifications of what happens in a party |
+| `l10n/en/desktop.ftl` | The same on a desktop alone: the tray, the file dialogs |
+| `l10n/en/phone.ftl` | The same on a phone alone: the notification of a call, and what surrounds the others. And what both phones say of files in the window. The texts of the phone's window are in `l10n/en/ui/phone.ftl` |
+| `l10n/en/android.ftl` | What Android alone says of files, in its window: where they go, that there is no room or no application to choose with |
+| `l10n/en/ios.ftl` | What iOS alone needs, in its window: that the client could not start, where saved files are, and that the pickers did not open; and the buttons of the menu before the pickers |
+| `l10n/en/ios-permissions.ftl` | What iOS shows when it asks the user for a permission. `apps/parties-ios/bundle.sh` puts it into the bundle, a file per language; no program shows it. One line each, without arguments |
 | `l10n/en/setup.ftl` | The dialogs of the Windows installer |
 
 A message is a name, which is never translated, and a text, which is:
@@ -77,7 +82,12 @@ a new role or of a key, stays in the language of that moment.
 | `parties-l10n-build`, in the build scripts | Every build, as an error | A file that is not Fluent, with its line; a message twice, or one English has not; an argument that is unknown or left out; a plural chosen by a text; a reference to nothing; a language without its name |
 | The same | Every build, as a warning | The messages the language lacks |
 | The Rust compiler | Every build | A message the program shows and nobody wrote, an argument too few or of the wrong kind; as a warning, a message nobody shows |
+| `cargo test -p parties-shell` | Tests | A language the window has and the notifications have not |
+| `cargo test -p parties-phone` | Tests | A language the window has and the notification of a call has not |
 | `cargo test -p parties-desktop` | Tests | A language the window has and the tray has not |
+| `cargo test --manifest-path apps/parties-android/Cargo.toml l10n` | Tests, by hand: GitHub does not run this workspace yet | A language the window has and what Android says of files has not |
+| `cargo test -p parties-ios` | Tests | A language the window has and what iOS alone says has not |
+| `cargo test -p parties-ios --test bundle` | Tests | A text for a permission that English has not, that has an argument, or that is no whole sentence. One a language lacks is shown in English |
 
 No check reads what a translation says. Somebody who speaks the language
 has to look at the running client.
@@ -115,8 +125,8 @@ source and refuses a sentence written into it.
 
 - A text is a call: `msg::failed_kick(name)` for the message `failed-kick`.
   The functions are made by the build script, in the module `l10n::msg` of
-  `parties-ui` and of `parties-desktop`, and `texts::msg` of
-  `parties-setup`. A message without arguments is a `&'static str` and
+  `parties-ui`, `parties-shell`, `parties-phone`, `parties-desktop`,
+  `parties-android` and `parties-ios`, and `texts::msg` of `parties-setup`. A message without arguments is a `&'static str` and
   costs an index; one with arguments is a `String`, formatted when it is
   asked for, about a microsecond.
 - Format where the model is made, not where a frame is drawn.

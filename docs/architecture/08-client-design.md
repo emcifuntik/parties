@@ -180,10 +180,9 @@ somebody looks. What the documents left open and the crate settles:
   their order. Who waits for an answer is told `RATE_LIMITED` only when the
   time of the request is over; the session's own requests wait on. A typing
   notice is dropped instead, which its caller hears as `RATE_LIMITED` too. A
-  message of a member whom slow mode binds in its channel fails with the time
-  to wait: the wait is taken for the channel's. The server answers a chat
-  send over the connection's rate the same way, so for such a member that one
-  fails as well; for whoever may ignore slow mode it waits its turn.
+  message is the other exception: it does not wait out the slow mode of a
+  channel, nor a server that refuses it again and again ("A message the user
+  sends", below).
 - **From room to room.** The engine decides, for all servers together: it
   numbers every press for a room and every "Leave" as it is made, and the
   last one counts, whichever session it was for and in whatever order the
@@ -224,10 +223,24 @@ somebody looks. What the documents left open and the crate settles:
   session has the microphone: one that is late does not take the route from
   the session the user is on now, and one that got the microphone back before
   it noticed the loss is heard again.
+- **The window says which room the user is on the way into**
+  (`SelfState::going_into`), from the press on until the engine answers. The
+  engine says only which session a press was for (`EngineState::on_the_way`),
+  so the window keeps its own presses (`live/view/rooms.rs`): each has a
+  number, the last one counts, and it ends with the outcome of its join, which
+  always comes. "Leave" ends it at once. Nobody but the window asks for a room.
+  One that was taken out of the party on the way cannot be named
+  (`GoingInto::Unknown`).
+  A room that is told as the user's own is not ahead any more, whether the
+  outcome came or not. Whether nobody hears the user is one rule too,
+  `SelfState::is_unheard`, for the desktop and the phone.
 - **A press about the user's own voice waits for nothing else.** Mute, deafen,
   "Leave" and joining a room have a queue and places of their own in the
   window's runner, apart from the 16 effects under way at once, and 16 places
   in the session beyond the 64 requests that may be unanswered or waiting.
+  The end of a session is asked for through the same queue: "Leave" on the
+  phone gives up a party that is lost with its room, and the engine hears of
+  the press first.
 - **Mute and deafen** take effect before the server answers. When the
   server refuses the change, or the request could not be sent, the flag goes
   back to what it was; a connection that is lost meanwhile keeps it, and the
@@ -284,8 +297,26 @@ somebody looks. What the documents left open and the crate settles:
   be the one, so there is never a second row. A message whose answer did
   not come in 30 s, or that the server refused, stays as a failed row to
   retry or discard. Text is checked with the server's rules before it is
-  sent. When the slow mode of a channel refuses a message, nothing more is
-  sent in that channel until the time the server named has passed.
+  sent. While the server puts it off ("Requests the server puts off", above)
+  it stays on its way and can be discarded; the messages written after it in
+  its channel wait behind it. Two things end the wait. The slow mode of a
+  channel answers with the same status and nothing that names it, so for a
+  member whom slow mode binds the time decides: more than one second, which is
+  what one request of the chat's budget takes to come back at the most, is
+  taken for slow mode. And a server that refuses the same message five times
+  is not asked again, whoever sends it; the lane doubles its wait each time,
+  so that is after 15 seconds at the most when the server names one. Then the
+  message fails, and with it the ones behind it in its channel, and the
+  channel takes no new message until the time the server named has passed. A
+  message whose files are still going up is not among them.
+- **A chat that closes** goes on with the messages the user sent there and
+  goes when the last is delivered. One that failed keeps the chat, with its
+  text and its files, until it is sent again or discarded; until then its
+  files, ten at most, count against what the session may attach elsewhere.
+  A chat that closes takes no new file. When one more chat than eight is
+  opened, those without undelivered messages go first, then those with
+  failed ones, and those with messages on their way last; what such a chat
+  holds is lost then.
 - **After a reconnect** each open window that follows its chat fetches the
   newest page, 100 messages. When the page reaches back to the newest
   message the window held, the gap is closed: new messages are added, and
@@ -301,11 +332,17 @@ somebody looks. What the documents left open and the crate settles:
 - **Files.** An upload is read twice, 64 KiB at a time: once for the hash
   `BeginUpload` announces, once to send it, hashed again on the way so that
   a file that changed meanwhile ends the upload here. Two uploads and two
-  downloads run at once in a session; the rest queue. A download is written
+  downloads run at once in a session; the rest queue. An announcement the
+  server refuses for its rate, which ten files chosen at once can reach
+  ([03](03-protocol-v2.md), "Rate classes"), waits in its lane like every
+  request and the upload goes on by itself. A download is written
   to the caller's path with `.part` appended and renamed once it is whole
   and has the hash of its attachment; a partial file is continued by a
-  later attempt. Uploads that no message was sent with are cancelled when
-  their chat closes.
+  later attempt at the same path. The row of a download has that path
+  (`Transfer::path`), so when the user tries a failed one again the shell is
+  told where it was to go (`FileRequest::Save`): a shell without a dialog
+  gives the same path. The uploads of a draft are cancelled when its chat
+  closes.
 - **Pictures** are kept in memory, 16 MiB for the whole engine, least
   recently used first out, and behind that on disk (the next but one
   item; [13](13-profiles-access-and-hardware-keys.md) section 3.3). A
@@ -738,7 +775,8 @@ Platform specifics:
 |---|---|---|
 | Windows | WASAPI shared mode | Software chain (decision D-16): AEC3 through a port to Rust (decision D-32), DeepFilterNet3 (decision D-47), the gain above |
 | macOS | CoreAudio | Software chain by default; the system voice-processing unit as an option |
-| iOS | `AVAudioSession` (play-and-record, voice chat mode) owned by the Swift host; the voice-processing I/O unit | The system unit. It is far better than a software canceller on a phone speaker and cheaper on battery |
+| iOS | The voice-processing I/O unit and `AVAudioSession` (play-and-record, voice chat mode), a backend of our own (`parties_audio::device::ios`, on iOS alone). Built, not run: [18](18-ios-client.md) section 2 | The system unit, expected to be far better than a software canceller on a phone speaker and cheaper on battery. The software suppressor still runs beside it unless the user turns it off |
+| Android | AAudio for a call, a backend of our own (`parties_audio::device::aaudio_backend`, on Android alone); the mode, the device and the permission through Java (`device::call`). Run in an emulator, not on a phone: [20](20-android-client.md) section 4 | The one of the system, which the voice preset asks for; the software canceller can be turned on |
 
 macOS wakes ordinary threads together to save power, whatever their
 priority or quality of service. Measured on a machine of GitHub (Intel,
@@ -748,11 +786,13 @@ policy) at most 1 ms late. The audio worker asks for it. The threads that
 pace pictures sleep as ordinary ones; how late a client with a window in
 front is woken has to be measured on a real Mac.
 
-iOS also needs interruption handling (phone calls), route changes (already
-modelled in `ios_audio_routes.h`), and background audio. CallKit integration
-is planned so an active voice session appears as a call and survives the
-lock screen; it is isolated in the host so it can be disabled for regions
-where CallKit is not permitted.
+Interruptions (phone calls) and route changes on iOS are handled by that
+backend, and not tried on a phone; background audio is still to come. With
+CallKit the voice room is a call of iOS: it is on the locked screen, a
+telephone call puts it on hold, and iOS activates the audio session in place
+of the backend. It is in the application alone (`apps/parties-ios`), the
+backend is only told who activates the session, and it is off where CallKit is
+not permitted. Written, not run: [18](18-ios-client.md) section 2.
 
 Target: mouth-to-ear delay of at most 150 ms on a good connection.
 
@@ -1156,10 +1196,10 @@ alone (`Subscribe` with `audio_only`). A stream that has no sound, or
 whose sound the user muted, is not subscribed to at all meanwhile: what
 is neither seen nor heard costs nothing.
 
-| Decoder | Windows | Apple |
-|---|---|---|
-| Hardware | Media Foundation / D3D; NVDEC and AMF directly where they are faster | VideoToolbox |
-| Software | AV1 (`rav1d`, the Rust port of dav1d), H.264 | AV1 (`rav1d`) |
+| Decoder | Windows | Apple | Android |
+|---|---|---|---|
+| Hardware | Media Foundation / D3D; NVDEC and AMF directly where they are faster | VideoToolbox | MediaCodec, through memory; run in an emulator only ([20](20-android-client.md) section 4) |
+| Software | AV1 (`rav1d`, the Rust port of dav1d), H.264 | AV1 (`rav1d`) | AV1 (`rav1d`), H.264 |
 
 ### 5.2.1 What a first run on a real machine showed
 
@@ -1342,7 +1382,7 @@ viewer's. It also showed:
   cropped it to the tile; the viewer's view showed it whole. Fixed: a
   tile draws the whole picture, as large as fits, with the fill of the
   tile around it, by the one rule the stream view has too
-  (`stream_view::stream_picture`); a picture in the proportions of its
+  (`stream_picture::stream_picture`); a picture in the proportions of its
   tile fills it as before. Not seen in a window since.
 - The line beside "Share audio" in the share dialog, which says whose
   sound goes out and offers no choice (section 6.4), was drawn as the
@@ -1640,7 +1680,7 @@ is ported on top of them.
 |---|---|
 | `parties-nvcodec` | Bindings generated from the NVIDIA Video Codec SDK headers (`nvEncodeAPI.h`, `nvcuvid.h`, `cuviddec.h`) and checked in, the CUDA driver subset written by hand; run-time loading of the NVIDIA libraries; safe types for encoder sessions, registered input resources, bitstream locks, the decoder and its parser, and CUDA contexts; decoding to system memory and into Direct3D 12 textures, with the sequence policy (`nvdec_sequence_policy.h`) they both apply |
 | `parties-amf` | Bindings for AMF core and the encoder and decoder components; run-time loading of the AMF runtime; safe types for the factory, contexts (DX11 and DX12), components, surfaces, buffers and property access, with AMF's reference counting mapped to `Clone` and `Drop`; low-latency encoder and decoder sessions, with the decoder's reading of AMF result codes (`amf_decode_state.h`) |
-| `parties-encdec` | The port of `encdec/`: the encoder and decoder traits below, backend selection and fallback order (`factory.cpp`), rate control (`rate_control.h`), what is left of the decoder state machines (`nvdec_surface_wait.h`, if the decoder still needs it), Media Foundation and VideoToolbox backends, and software AV1 decoding |
+| `parties-encdec` | The port of `encdec/`: the encoder and decoder traits below, backend selection and fallback order (`factory.cpp`), rate control (`rate_control.h`), what is left of the decoder state machines (`nvdec_surface_wait.h`, if the decoder still needs it), Media Foundation and VideoToolbox backends, the MediaCodec decoder of Android, and software AV1 decoding |
 
 ```rust
 pub trait VideoEncoder: Send {
@@ -1694,8 +1734,9 @@ decoder is not needed (section 5.3). And dav1d itself is replaced: software
 AV1 decoding is `rav1d`, the Rust port of dav1d, which builds with cargo
 alone; the hand-written assembly it inherits from dav1d needs `nasm` on x86
 and a C toolchain on ARM, so it is a feature of `parties-encdec`
-(`software-av1-asm`) that release builds turn on. On one desktop machine a
-1080p delta frame took about 26 ms without the assembly and 8 ms with it.
+(`software-av1-asm`) that the desktop and the Android client turn on. On one
+desktop machine a 1080p delta frame took about 26 ms without the assembly and
+8 ms with it.
 
 The wrappers do not depend on anything else in the workspace, so they start
 in Phase 0 and run in parallel with the server and voice work; the video
@@ -1969,7 +2010,7 @@ What it provides, according to its guide:
 | Rendering | A `wgpu` renderer (Direct3D 12 on Windows, Metal on macOS); one renderer state per window |
 | State binding | Signals, stores, memos and effects; view models map onto them directly |
 | Windows | Several windows per app; frameless windows with custom chrome, drag and resize zones; close interception; native menu bar on macOS |
-| Long lists | `VirtualizedList` with keyed rows and height estimates |
+| Long lists | `VirtualizedList` with keyed rows and height estimates; on the pages of the phone `phone/long_list.rs`, whose rows have known heights and share one scroll with other panels |
 | Chat text | Selectable `Text` and `Markdown` with selection across elements; text inputs with clipboard and IME composition |
 | App plumbing | Router, forms, modals, internationalisation, persistent storage, async queries |
 | Theme | Palette, typography, radius, spacing and shadow roles, each extensible with application-defined entries |
@@ -1982,7 +2023,7 @@ most of them in lurq itself:
 |---|---|---|
 | Showing a GPU texture the app already owns | A picture that is already a texture could only be read back, against the rules in [02](02-target-architecture.md) section 10 | Done in lurq (`images::CardFrames`, used since 0.85): a few shared textures by handle, NV12 or two planes, a crop, a lease that ends when the card has finished with a frame, and word of how it draws them, on both renderers. On Windows the window draws the hardware decoders' textures with it (section 6.4); the user's own preview of a captured screen is still read back small (section 5.2.1). On macOS and iOS lurq draws a `CVPixelBuffer` the same way (`images::CvPixelBufferFrames`, in 0.85); the client does not use it yet, because it has no decoder there |
 | One GPU device for UI and video | A decoder's texture can only be sampled without a copy on the card that owns it | Done for the card: `card_frames_adapter` names the adapter that draws, and the decoder is made on it. The devices stay apart; textures cross by shared handle |
-| iOS | A shell with touch, safe areas and the software keyboard | In lurq since 0.85, which names iOS among its systems (`app/winit_shell/ios.rs`). Not tried by us. Ours: a layout for the phone, the audio session, calls in the background |
+| iOS | A shell with touch, safe areas and the software keyboard | In lurq since 0.85, which names iOS among its systems (`app/winit_shell/ios.rs`). Tried in the simulator ([spike 013](../spikes/013-ios-client-in-the-simulator.md)). Ours: a layout for the phone, the audio session, calls in the background |
 | Accessibility | A public product needs screen-reader support; lurq has a semantic tree (used by its MCP server) but no platform accessibility | In lurq: map that tree through `accesskit` to UI Automation on Windows and to the Apple accessibility interfaces. Ours is done: every control has its name, role and state (section 6.7) |
 | Tray icon, global hotkeys, native menus on Windows | Not part of the toolkit | Stay in the platform shell |
 | Backdrop blur behind a translucent element | The Glass design blurs what is behind every panel and menu. lurq 0.60 had no backdrop filter; 0.61 has `.backdrop_blur(radius)` on both renderers | In use since 0.61. Checked against a CPU Gaussian: at most 2/255 off, rounded corners and window edges included. When lurq first had it, blurring every glass of this window cost +0.4 ms of work per frame and about twice the GPU time, on every frame. Since [pull request 113](https://github.com/ivanzaida/lurq/pull/113) (in 0.61) a blur is kept while what is behind its glass stays the same; blurring every glass now costs +0.3 ms of work on a frame that changes something (1.4 to 1.7 ms) and a fifth more GPU time (0.19 to 0.23 ms). `parties-ui` still blurs only what floats over content (the menus): panels rest on the smooth backdrop, where the blur changes no pixel by more than 3/255 (the lower edge of the switcher by up to 11/255, the bleeding described below). The blur of an open menu costs 0.05 ms of work on a frame that changes something and nothing measurable on a frame that only moves a hover highlight |
@@ -2083,7 +2124,8 @@ picture (`typography::if_any`).
 The three panels and the cards of the pages lie on the backdrop beside each
 other and throw no shadow: it ended in hard edges at the corners of the
 panel next to it (the owner's decision of 2026-12-23). What floats over
-content does: menus, dialogs, notices, the small picture of a camera.
+content does: menus, dialogs, notices, the small picture of a camera. The
+panels of a phone throw one as well: none lies beside another there.
 Somebody in no party sees a card in place of the list that says what a
 party is, with that button on it; "Add a party" and the count of who is
 online are left out then (the owner's decision of 2026-12-22). Home's "Join with a code" opens the "Join a party" dialog over a scrim,
@@ -2567,6 +2609,182 @@ visible only to `parties-ui` and the shells.
 | Custom elements: video frame, level meter, diagnostics graph, gradient circle, selectable text | Custom components; video and graphs render through `wgpu` |
 | Designer with fixtures and screenshots | Fixtures built from recorded core state, lurq's screenshot capture for regression images in CI, and its DevTools and MCP server for inspection |
 
+**Two roots, one model.** `parties-ui` has two root components: `Shell`, the
+three panels of the desktop, and `PhoneShell` (`components/phone/`), one page
+at a time over four tabs. Both take the same `ShellModel`, so a phone has the
+state, the commands and the rules of the layers of the desktop; the root is
+chosen by the shell that opens the window (`StartOptions::form`), and with it
+the sizes of its texts. A phone's window opens no other for a popped-out
+stream, and tells its host of a "back" by a key that found nothing to go back
+to (`StartOptions::on_back`). What only a phone has, the
+chosen tab and the pages of each, is view state of its root. One module,
+`phone/places.rs`, says which view of the state every page is, in both
+directions; no page sends `ShowView`, `ShowRoom`, `ShowChat` or `ShowLists`
+on its own. What a phone draws is in `docs/design/specs/phone-frame.md`. The example
+`phone_shell` opens it on fixture data and takes its pictures.
+
+The pages by which somebody gets into the application and into a party,
+and the one a picture is adjusted on, have the window of a phone for
+themselves (`docs/design/specs/phone-people-and-you.md`). They are no pages
+of a tab: `phone/whole.rs` reads from the state which of them is asked for,
+as the desktop reads its dialogs from it. Two rules hold there for safety. A
+key that changed is trusted only where a join code names it, by a button
+that is not drawn anywhere else, and the core refuses `TrustParty` for every
+other changed key. A recovery phrase is in the state only while its step is,
+and what is typed for one in a signal that is emptied when the step is left.
+They come and go at any moment, with a late answer or a link, and their
+buttons stand where others stood: what took the place of another hears no
+tap for the first 400 ms (`phone/just_came.rs`). The same holds of a page
+that opened over the one with the row that leads to it, of a sheet from the
+moment it is brought up, and of the page a sheet was put away from. A page
+is scrolled in that time as at any other, where the toolkit lets it.
+
+Three rules around them hold for every window, and are kept in the core
+(`live/route/trust.rs`, `live/route/join.rs`), not by the pages:
+
+- **"Trust" names a key.** `TrustParty` carries the key the user was shown.
+  The state may have another question by the time the press arrives, and the
+  engine another prompt even before that: the core takes the press only for
+  the key it asks about, and the driver answers only the prompt with those
+  words (`live/driver/trust.rs`). A press for another key does nothing.
+- **A join has a number** (`JoinAttempts`). Its outcome carries it, and an
+  answer to a join that was given up is dropped. The connect itself is not
+  ended: a party that lets the user in all the same is connected and in the
+  list. A question about a party of the list, and its answer, touch no join.
+- **What is secret is printed by nobody.** A recovery phrase and a join code
+  are `Secret<_>` in the state, the effects and the outcomes: their `Debug`
+  says that there is one. A PIN is in no state, and the effect that takes it
+  to the key hides it as well. The MCP tool `app_state` prints the state
+  that way. What it adds of the system is not hidden: `system.clipboard` is
+  what was copied last, whole, so after "Copy" the code or the phrase is in
+  it. The end-to-end scenarios read it there; the tool is there only in a
+  client that was started for trials.
+
+The voice room of a phone, with its streams and a stream that fills the
+phone, is in `docs/design/specs/phone-room.md`. It draws the same state as
+the room of the desktop: the picture of a stream has one home,
+`components/stream_picture.rs`, and whether it fills the window is
+`StreamView::fullscreen` on both. That a phone was turned is read off the
+size of its window (`phone/turning.rs`), and changes that state by the
+command the button sends.
+
+The page is that of the room ahead as soon as there is one: `room_shown`
+(`phone/own_room.rs`) says which room it is about, and `OwnRoom::is_ahead`
+that nothing of it is heard or watched yet. What the strip, the head of a
+channel and the line over the controls say of the way, and of a user nobody
+hears, comes from one place (`phone/voice_notice.rs`).
+
+The chat of a phone, `phone/chat/`, is in `docs/design/specs/phone-chat.md`.
+What a message says of itself and how a mention is followed have one home
+for both roots, `components/message_facts.rs` and `components/mentions.rs`.
+Two fields of `Chat` tell what an empty list of messages cannot: `loading`,
+that the first page is not there, and `may_write`, that the user has the
+right to send in the channel as far as the mirrored roles say. The party
+decides when the message arrives. A third, `has_newer`, says that the
+messages are an older part of the chat, which gets nothing that comes: the
+phone offers the way to the newest while it is set.
+
+A phone gets the files somebody chose for a message one after another, and one
+that is only in a cloud first from there, so between the choice and the rows
+of the files may be minutes. `Chat::files_coming` says so. The shell answers
+`ChooseFiles` with the files when it has them all, as a dialog of a computer
+does, and calls the function it was given with the question as soon as the
+user has chosen: with that call `driver/files.rs` puts the chat into
+`ViewState::files_coming`, and with the end of the question, whatever that is
+(files, none, a shell that panicked), it takes it out again, after the files
+have their rows. A shell that says nothing, as that of a computer, changes
+nothing. On both phones the call comes from one place, `Choices::ask` in
+`parties-phone`: with an answer that holds something, or before it where the
+system tells of the choice earlier. The chat is kept with its session: the
+files of a chat that is gone go nowhere else. Until the question is over
+nothing more is attached in any chat, because the phone has one question at a
+time; messages are sent meanwhile.
+
+A picture of a message at its full size is the viewer of the state on both
+roots. The phone has a layout of its own for it (`phone/viewer.rs`,
+`docs/design/specs/phone-picture-viewer.md`), as a layer over the page of the
+channel, and turns the pictures of a message as pages. For the pages beside
+the one that is looked at `PictureViewer::pages` has the small copy and the
+stated size of each picture; the desktop does not read it. A page a finger
+turned becomes one `StepPicture`, and a step the state took turns the page
+(`phone/viewer/steps.rs`): the state decides which picture is looked at.
+Whenever nothing moves and no step is unanswered, the page in the window is
+the picture of the state. A step without an answer is given up after two
+seconds. The pages are a list of their own (`phone/viewer/strip.rs`) and not
+the toolkit's `Pager`, which loses a page it is given while a finger's throw
+still glides. The toolkit also begins the next gesture where a list was going
+when a finger stopped it. Where that may be another page than the one that is
+seen, a new list takes the place of the old one.
+What the two viewers share is in `components/picture_viewing.rs`.
+
+The members of a party, the sheet of one, and the user's own pages
+(`phone/members.rs`, `phone/member.rs`, `phone/you/`) are in
+`docs/design/specs/phone-people-and-you.md`. Which members a search finds and
+how they are grouped, the name of a role, who may do what and the ranges of
+the sliders are those of the desktop. A page of the user is a page of the tab
+"You" (`phone/own_pages.rs`), and `places.rs` says which page of the settings
+it is told to the state as. That is what the microphone hangs on: the level
+runs only while the state shows the page "Voice and audio" in a window that is
+seen, and a test ends with the level, whichever way the page went
+(`meter_in_view`, `live/project`). A page of the whole window over it counts
+as leaving it. The state is told the page before the view, or it would have
+the page of last time for a moment. The host of the window says whether it is
+seen: a phone application calls `LiveCore::set_shown(false)` when it goes to
+the background and `set_shown(true)` when it comes back.
+
+Every layer the state can have is one "back" goes through, so the phone must
+draw it or give it up. It draws the card of a member only over the party and
+the recovery phrase only over "Keys" with no page of the whole window over
+it; any other card or dialog about a key it cancels as soon as the state has
+it (`phone/navigation.rs`).
+
+A list that scrolls keeps the row in view where it is while rows before it
+come and go (`phone/held_rows.rs`): it looks for the first row in view that is
+still there and still between its neighbours, and moves by what it moved.
+
+A chat is read by being on show, with its end in view ("Read is 'the
+end is on show'", below), so the state has to know when it is on show. On
+the desktop the chat is beside the lists whenever the middle of the party
+is not a room. A phone shows one page: `CenterView::Lists` (`ShowLists`)
+says that no channel is in front, and then nothing that arrives is marked
+read and no picture of the chat is fetched. Once a window said so, `Lists`
+is also what takes the place of a room that was left and what another party
+comes to the front with, so that no chat is on show before the phone could
+say otherwise. The desktop never sends it. A phone does not say where the
+end of its list is (`Command::ChatEndInView`), so for the state it is always
+in view: what comes while the user reads further up is read there too.
+
+Some of what the desktop has a phone does not have yet, and nothing on it
+offers it: links in messages to press (`LiveOptions::open_link` is not given,
+and an address is text), pasted pictures and files, moving a member to another
+room, the count of messages below the end of the list, the interface sounds,
+the notification that the user's own share falls behind, and crash reports,
+which no phone client starts. The settings of a phone have no switch for any
+of them: its page "Notifications" has the three about others (section 7).
+
+A text field takes its style from the theme of the application it is drawn
+in (`typography::text_input` and `text_area`), like every other text, so
+that a phone writes at the sizes of a phone.
+
+What the platform under the window can do is no part of the state. Whether a
+copied text reaches a clipboard is `ShellModel::copies_texts`: the live core
+sets it once, from whether the shell gave it one (`LiveOptions::clipboard`),
+and a view asks nothing else before it offers what is of use only once
+copied. `ShellModel::picks_files` says the same of a way to choose a file
+(`LiveOptions::files`), and `ShellModel::notifies` of notifications of the
+system (`LiveOptions::notifies`). The three are the `Abilities` of
+`view_model/platform.rs`. Only the phone asks for the last two: every
+desktop has both.
+
+Cut, copy and paste in a field are lurq's, on the clipboard of the
+system; where lurq has none, as on Android, the shell hands the window one
+(`StartOptions::clipboard`).
+
+Whether the window shows a secret now, a recovery phrase or a join code, is
+one question to the model, `ShellModel::secret_on_show`. A phone keeps
+pictures of the window from being taken by its answer
+([20](20-android-client.md) section 4).
+
 The typography contract in `AGENTS.md` (semantic roles, two font families,
 Inter as primary) carries over unchanged in intent.
 
@@ -2701,8 +2919,11 @@ has four parts, three of them pure:
 - **One chat is open.** The window shows the text channel selected in the
   party in front, and that chat is the one the engine has open: a task of
   the driver closes the chat that was on show and opens the one that is,
-  always the latest wish. A closed chat costs nothing and its unread marker
-  stays current. A draft belongs to its channel: the text, the answer and
+  always the latest wish. A closed chat costs nothing, but for one that
+  still has a message of the user, and its unread marker
+  stays current. A message that fails in a channel that was left is said in
+  the notice while its party is in front, and is a row when the user
+  comes back. A draft belongs to its channel: the text, the answer and
   the mentions of a chat that was left are kept for it while the client
   runs (at most 64 chats), and a chat whose draft has files is not closed,
   so that the engine keeps them, up to the eight chats it keeps open. The rows of the panel are projected whole from the
@@ -4138,7 +4359,7 @@ at 200%.
 
 | Concern | Windows | macOS | iOS |
 |---|---|---|---|
-| Host | Rust executable on lurq's desktop shell | Rust executable in an app bundle, same shell | Xcode project with a small Swift host linking the Rust static library, on the custom lurq shell |
+| Host | Rust executable on lurq's desktop shell | Rust executable in an app bundle, same shell | Rust executable in an app bundle, same shell ([18](18-ios-client.md) section 2) |
 | Tray / status item, menus | Yes. The icon is the mark on its square, in the size the taskbar draws at its scaling when the client starts | Yes. The icon is the mark alone, as a template picture: the system gives it the colour of the menu bar | — |
 | Global hotkeys and push-to-talk | The state of the keys, polled every 8 ms as the C++ client does (`GetAsyncKeyState`): it gives key-up and bare keys, and works while a full-screen game has the focus | The state of the keys, polled in the same way (`CGEventSource`); while another application is in front it needs the Input Monitoring permission, asked for when the user chooses push to talk or a shortcut of their own | — |
 | Deep links (`parties://`) | Registry registration | Bundle URL scheme | URL scheme and universal links |
@@ -4162,7 +4383,12 @@ notifications and the microphone were not yet. The updater of both is
 authenticator yet ([13](13-profiles-access-and-hardware-keys.md) section
 7.5). Everything of the operating system is
 behind small traits in it, and the macOS column is a second set of
-implementations. What the table leaves open and the shell settles:
+implementations. What every shell needs and no system answers is in `crates/parties-shell`,
+once for the desktop and the phones: when a change in a party is a cue or a
+notification (`facts`) and the task that finds the changes (`follow`), the
+check of a `parties://` link and its wait for the end of the first run
+(`links`), and the name a file of another member is saved under
+(`file_names`). What the table leaves open and the shell settles:
 
 - **One client per data directory.** The first client owns a named pipe
   whose name is made from its data directory; a second start writes one
@@ -4252,6 +4478,12 @@ implementations. What the table leaves open and the shell settles:
   says above the shortcuts that they work only while the client is in
   front; its button makes the system ask, or opens the page of System
   Settings for a user who refused before.
+- **Links from outside.** Wherever a link comes from (an argument, a second
+  start, an event of the system), it is checked as a join link, at most
+  `MAX_LINK_LEN` bytes long, and put into the join dialog. While the first
+  run is not over the dialog cannot open, and the newest link waits for it.
+  The window does not ask the host of such a link anything before the user
+  acts.
 - **Cues and notifications.** The shell follows the engine's state and
   plays the cues where the C++ client plays them, on an output of its own
   that is open only while a cue sounds, until the engine's audio plays
@@ -4282,6 +4514,9 @@ implementations. What the table leaves open and the shell settles:
   own share sounds like a stream of somebody else and is a cue of its own
   (`Cue::ShareLive`), so each is heard while the other still plays.
   Channels have no setting of their own yet.
+  A phone has the same settings with the same defaults, and shows only the
+  switches of the three notifications about others: it plays no interface
+  sounds and shares nothing.
 - **What a mention is.** It is read from the unread markers of the engine:
   a channel whose count of unread mentions rose, with a newer message,
   while the session stayed signed in. What a sign-in finds waiting is not
@@ -4293,7 +4528,9 @@ implementations. What the table leaves open and the shell settles:
   there has neither sound nor notification, wherever the chat is scrolled
   to. In front on another channel, on a voice room or on another page it
   has its sound. The notification names the channel and not the author,
-  which the marker does not say.
+  which the marker does not say. A phone asks for no chat: it plays no sound of
+  its own for a mention, and shows its notifications only while the user is not at the
+  window.
 - **A key file** is, for now, the text file the backup step saves: the
   recovery phrase. Choosing it puts the words into the boxes of the phrase.
 - **Audio.** The shell gives the engine the audio devices of the machine,
@@ -4324,7 +4561,7 @@ implementations. What the table leaves open and the shell settles:
 | Chat attachments on Apple | Cross-platform file dialogs and the iOS document picker, Phase 4 |
 | In-app share picker on macOS | Done with ScreenCaptureKit (section 5.1) |
 | iOS publishing (screen, camera) | Camera in Phase 6; screen through ReplayKit after launch |
-| CallKit and notifications on iOS | Phase 6 |
+| CallKit and notifications on iOS | Written, not run: [18](18-ios-client.md) section 2 |
 | Localisation | Done for every platform the window runs on (section 6.3); a macOS or iOS shell takes its own texts from `l10n/` in the same way |
 
 New in the redesigned client, specified in

@@ -66,7 +66,11 @@ fn in_room(mut state: ShellState, user: UserId, room: usize, activity: RoomActiv
         activity,
     });
     if is_self {
-        state.me.room = Some(RoomRef::new(into.id, into.name.clone()));
+        state.me.room = Some(RoomRef::here(
+            into.id,
+            into.name.clone(),
+            fixtures::NIGHT_SHIFT,
+        ));
     }
     state
 }

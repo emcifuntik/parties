@@ -352,7 +352,9 @@ fn who_may_not_attach_is_told_and_nothing_is_asked_for() {
     rights(&mut sources, may | Permissions::ATTACH_FILES);
     assert_eq!(
         the_call(&go(&mut view, &sources, Command::AttachFile)),
-        &ChatCall::Attach
+        &ChatCall::Attach {
+            room: Chat::MAX_UPLOADS
+        }
     );
     assert!(view.toasts.is_empty());
 }

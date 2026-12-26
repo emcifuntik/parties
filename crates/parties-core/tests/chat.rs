@@ -529,7 +529,7 @@ async fn a_refused_send_fails_with_its_reason_and_can_be_retried_or_discarded() 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn slow_mode_holds_the_next_message_back() {
     let server = ChatServer::start(1, "Night Shift");
-    server.set_slow_mode(GENERAL, Duration::from_millis(1_500));
+    server.set_slow_mode(GENERAL, Duration::from_millis(3_000));
     let mut mila = seat(&server, 9).await;
     soon(mila.handle.open_chat(GENERAL)).await.expect("opens");
 
@@ -559,7 +559,7 @@ async fn slow_mode_holds_the_next_message_back() {
     else {
         panic!("the row failed for another reason");
     };
-    assert!(retry_after > Duration::ZERO && retry_after <= Duration::from_millis(1_500));
+    assert!(retry_after > Duration::ZERO && retry_after <= Duration::from_millis(3_000));
     let until = window.send_blocked_until.expect("the wait is exposed");
     assert!(until > std::time::Instant::now());
 

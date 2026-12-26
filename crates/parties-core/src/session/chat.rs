@@ -27,7 +27,9 @@
 //! same message to everybody may come before the answer or after it:
 //! before, the oldest message under way with the same content is taken to
 //! be the one and its row is replaced then; after, the row is there
-//! already. Either way one row is left.
+//! already. Either way one row is left. A message the server refuses since
+//! its budget is empty waits in its lane and is sent again by itself
+//! ([`super::requests`], [`sent`]).
 //!
 //! # After a reconnect
 //!
@@ -63,11 +65,14 @@ use crate::chat::{
 use crate::error::RequestError;
 use crate::limits::{
     CHAT_PAGE_MESSAGES, CHAT_RESYNC_MESSAGES, MARK_READ_DELAY, MAX_DEFERRED_CHAT_EVENTS,
-    MAX_OPEN_CHATS, MAX_PENDING_ACKS, MAX_TYPING_ROWS, MAX_UNSENT_MESSAGES, MAX_WINDOW_MESSAGES,
-    TYPING_EXPIRY, TYPING_INTERVAL,
+    MAX_PENDING_ACKS, MAX_TYPING_ROWS, MAX_UNSENT_MESSAGES, MAX_WINDOW_MESSAGES, TYPING_EXPIRY,
+    TYPING_INTERVAL,
 };
 use crate::state::{Change, Row};
 use crate::transfer::{TransferError, TransferId, TransferStatus};
+
+mod closing;
+mod sent;
 
 /// Where the answer to a command of the chat goes.
 pub(crate) type ChatReply<T> = oneshot::Sender<Result<T, ChatError>>;
@@ -156,7 +161,7 @@ enum Sending {
     /// It is sent as soon as its uploads are complete and the session is
     /// connected.
     Waiting,
-    /// The request is under way.
+    /// The request is under way, or waits in its lane.
     InFlight,
     /// It failed; the row says why.
     Failed,
@@ -170,6 +175,9 @@ struct Unsent {
     /// The uploads the message is sent with.
     uploads: Vec<TransferId>,
     state: Sending,
+    /// How often the server refused it for its rate since it was last given
+    /// to be sent.
+    refusals: u8,
     /// The row as the user wrote it.
     row: ChatMessage,
     /// The id of the message of the server that an event announced and
@@ -203,6 +211,8 @@ struct OpenChat {
     blocked_until: Option<Instant>,
     /// The uploads of the draft.
     uploads: Vec<TransferId>,
+    /// Its caller closed it: it goes when no message is left in `unsent`.
+    closing: bool,
 }
 
 impl OpenChat {
@@ -217,6 +227,7 @@ impl OpenChat {
             unsent: BTreeMap::new(),
             blocked_until: None,
             uploads: Vec::new(),
+            closing: false,
         }
     }
 
@@ -388,7 +399,7 @@ fn same_meta(a: &Chat, b: &Chat) -> bool {
 
 /// The chats of a session.
 pub(super) struct ChatHub {
-    /// At most [`MAX_OPEN_CHATS`], by channel.
+    /// At most [`MAX_OPEN_CHATS`](crate::limits::MAX_OPEN_CHATS), by channel.
     chats: BTreeMap<u64, OpenChat>,
     clock: u64,
     next_local: u64,
@@ -419,10 +430,7 @@ impl ChatHub {
             .values()
             .filter_map(|open| open.typists.next_expiry())
             .min();
-        match (self.acks.next_due(), typing) {
-            (Some(ack), Some(typing)) => Some(ack.min(typing)),
-            (ack, typing) => ack.or(typing),
-        }
+        [self.acks.next_due(), typing].into_iter().flatten().min()
     }
 
     /// The uploads no message was sent with: those of the drafts and
@@ -435,12 +443,6 @@ impl ChatHub {
                     .values()
                     .any(|unsent| unsent.uploads.contains(&id))
         })
-    }
-
-    /// How many uploads the draft of a chat has; `None` when the chat is
-    /// not open.
-    pub(super) fn draft_len(&self, channel_id: u64) -> Option<usize> {
-        self.chats.get(&channel_id).map(|open| open.uploads.len())
     }
 }
 
@@ -481,7 +483,7 @@ impl SessionTask {
     pub(super) fn chat_command(&mut self, live: Option<&mut Live>, command: ChatCommand) {
         match command {
             ChatCommand::Open { channel_id, reply } => self.chat_open(live, channel_id, reply),
-            ChatCommand::Close { channel_id } => self.chat_close(channel_id),
+            ChatCommand::Close { channel_id } => self.chat_leave(channel_id),
             ChatCommand::Load {
                 channel_id,
                 load,
@@ -515,7 +517,7 @@ impl SessionTask {
                 key,
                 reply,
             } => {
-                let discarded = self.chat_discard(channel_id, key);
+                let discarded = self.chat_discard(live, channel_id, key);
                 self.publish();
                 let _ = reply.send(discarded);
             }
@@ -546,54 +548,19 @@ impl SessionTask {
         let clock = self.chat.clock;
         if let Some(open) = self.chat.chats.get_mut(&channel_id) {
             open.used = clock;
+            open.closing = false;
             if open.loaded && open.fetch.is_none() {
                 let _ = reply.send(Ok(()));
                 return;
             }
         } else {
-            // The chat that was used longest ago makes room.
-            while self.chat.chats.len() >= MAX_OPEN_CHATS {
-                let oldest = self
-                    .chat
-                    .chats
-                    .iter()
-                    .min_by_key(|(_, open)| open.used)
-                    .map(|(channel_id, _)| *channel_id);
-                match oldest {
-                    Some(oldest) => self.chat_close(oldest),
-                    None => break,
-                }
-            }
+            self.chat_make_room();
             let mut open = OpenChat::new();
             open.used = clock;
             self.chat.chats.insert(channel_id, open);
             self.chat_flush(channel_id, Rows::new());
         }
         self.chat_load(live, channel_id, HistoryLoad::Newest, Some(reply));
-    }
-
-    /// Closes a chat: its window goes, the uploads of its draft and of
-    /// its undelivered messages are cancelled, and whoever waits for a
-    /// page of it is told.
-    pub(super) fn chat_close(&mut self, channel_id: u64) {
-        let Some(open) = self.chat.chats.remove(&channel_id) else {
-            return;
-        };
-        if let Some(fetch) = open.fetch {
-            for waiter in fetch.waiters {
-                let _ = waiter.send(Err(ChatError::NotOpen));
-            }
-        }
-        let uploads = open
-            .uploads
-            .into_iter()
-            .chain(open.unsent.into_values().flat_map(|unsent| unsent.uploads));
-        for upload in uploads {
-            self.transfer_remove(upload);
-        }
-        if self.state.chats.remove(channel_id) {
-            self.batch.push(Change::Chat(Row::Removed(channel_id)));
-        }
     }
 
     /// Starts fetching a page of an open chat.
@@ -1098,6 +1065,7 @@ impl SessionTask {
                 mentions: message.mentions,
                 uploads: message.attachments,
                 state: Sending::Waiting,
+                refusals: 0,
                 row,
                 announced: None,
             },
@@ -1130,16 +1098,23 @@ impl SessionTask {
         Ok(())
     }
 
-    fn chat_discard(&mut self, channel_id: u64, key: MessageKey) -> Result<(), ChatError> {
+    fn chat_discard(
+        &mut self,
+        live: Option<&mut Live>,
+        channel_id: u64,
+        key: MessageKey,
+    ) -> Result<(), ChatError> {
         let Some(open) = self.chat.chats.get_mut(&channel_id) else {
             return Err(ChatError::NotOpen);
         };
-        // A message whose request is under way cannot be taken back.
-        if open
-            .unsent
-            .get(&key)
-            .is_none_or(|unsent| unsent.state == Sending::InFlight)
-        {
+        // A message at the server cannot be taken back, one that waits for
+        // its rate can.
+        let taken_back = match open.unsent.get(&key).map(|unsent| unsent.state) {
+            None => false,
+            Some(Sending::InFlight) => live.is_some_and(|live| live.wire.withdraw_message(key)),
+            Some(Sending::Waiting | Sending::Failed) => true,
+        };
+        if !taken_back {
             return Err(ChatError::NoSuchMessage);
         }
         let uploads = open
@@ -1165,11 +1140,9 @@ impl SessionTask {
             return;
         };
         unsent.state = Sending::Failed;
+        unsent.refusals = 0;
         let mut rows = Rows::new();
-        if unsent.announced.take().is_some() {
-            // The event that was taken for this message was another one.
-            open.window.push_local(unsent.row.clone(), &mut rows);
-        }
+        open.restore(key, &mut rows);
         open.window
             .set_delivery(key, Delivery::Failed(error), &mut rows);
         self.chat_flush(channel_id, rows);
@@ -1202,17 +1175,12 @@ impl SessionTask {
             .flat_map(|(channel_id, open)| {
                 open.unsent
                     .iter()
-                    .filter(|(_, unsent)| unsent.state == Sending::Waiting)
+                    .filter(|(_, unsent)| unsent.state != Sending::Failed)
                     .map(|(key, _)| (*channel_id, *key))
             })
             .collect();
         for (channel_id, key) in waiting {
-            let Some(unsent) = self
-                .chat
-                .chats
-                .get(&channel_id)
-                .and_then(|open| open.unsent.get(&key))
-            else {
+            let Some(unsent) = self.chat.unsent(channel_id, key) else {
                 continue;
             };
             // The attachments, once every upload is complete.
@@ -1231,15 +1199,23 @@ impl SessionTask {
                     },
                 }
             }
+            // What is at the server is out of the user's hands.
+            let under_way = unsent.state == Sending::InFlight;
             if let Some(error) = failed {
-                self.chat_fail(channel_id, key, ChatError::Upload(error));
+                let taken_back = |live: &mut Live| live.wire.withdraw_message(key);
+                if !under_way || live.as_deref_mut().is_some_and(taken_back) {
+                    self.chat_fail(channel_id, key, ChatError::Upload(error));
+                }
                 continue;
             }
-            if pending {
+            if pending || under_way {
                 continue;
             }
             let Some(live) = live.as_deref_mut() else {
                 self.chat_fail(channel_id, key, RequestError::NotConnected.into());
+                continue;
+            };
+            let Some(unsent) = self.chat.unsent(channel_id, key) else {
                 continue;
             };
             let request = Body::SendMessage(v2::SendMessage {
@@ -1249,14 +1225,7 @@ impl SessionTask {
                 attachment_ids,
                 mentions: Some(unsent.mentions.clone()),
             });
-            if let Some(unsent) = self
-                .chat
-                .chats
-                .get_mut(&channel_id)
-                .and_then(|open| open.unsent.get_mut(&key))
-            {
-                unsent.state = Sending::InFlight;
-            }
+            unsent.state = Sending::InFlight;
             self.chat_refresh_attachments(channel_id, key);
             self.send(
                 live,
@@ -1265,6 +1234,7 @@ impl SessionTask {
                 Answer::ChatSend { channel_id, key },
             );
         }
+        self.chats_closed();
     }
 
     /// The row of a message that is about to go shows the attachments its
@@ -1289,75 +1259,6 @@ impl SessionTask {
         let mut rows = Rows::new();
         open.window.push_local(unsent.row.clone(), &mut rows);
         self.chat_flush(channel_id, rows);
-    }
-
-    /// The server answered a send, or the request failed.
-    pub(super) fn chat_sent(
-        &mut self,
-        channel_id: u64,
-        key: MessageKey,
-        result: Result<Response, RequestError>,
-    ) {
-        let reader = Reader::of(&self.state);
-        let now = Instant::now();
-        let message = match result {
-            Ok(Response {
-                payload:
-                    Some(Payload::SendMessage(v2::MessageResult {
-                        message: Some(message),
-                        ..
-                    })),
-                ..
-            }) => Ok(message),
-            Ok(_) => Err(RequestError::MalformedResponse),
-            Err(error) => Err(error),
-        };
-        let Some(open) = self.chat.chats.get_mut(&channel_id) else {
-            return;
-        };
-        if !open.unsent.contains_key(&key) {
-            return;
-        }
-        let message = match message {
-            Ok(message) => message,
-            Err(error) => {
-                let error = match error {
-                    // Slow mode: nothing more is sent in this channel until
-                    // the wait is over.
-                    RequestError::RateLimited { retry_after, .. } => {
-                        open.blocked_until = Some(now + retry_after);
-                        ChatError::SlowMode { retry_after }
-                    }
-                    error => ChatError::Request(error),
-                };
-                self.chat_fail(channel_id, key, error);
-                // The wait is part of the chat even when the row did not
-                // change.
-                self.chat_flush(channel_id, Rows::new());
-                return;
-            }
-        };
-
-        let Some(unsent) = open.unsent.remove(&key) else {
-            return;
-        };
-        let mut rows = Rows::new();
-        let id = message.id;
-        match validate::message(message, Some(channel_id), &reader) {
-            // The pending row goes and the message of the server takes
-            // its place; when the event was here first, it is in place.
-            Ok(row) => open.window.resolve(key, row, &mut rows),
-            Err(_) => {
-                self.chat.diagnostics.messages_dropped += 1;
-                open.window.remove(key, &mut rows);
-            }
-        }
-        self.chat_flush(channel_id, rows);
-        // The uploads became attachments of the message.
-        for upload in unsent.uploads {
-            self.transfer_forget(upload);
-        }
-        self.chat_mark_read(channel_id, id);
     }
 
     /// An upload of a chat was removed: it leaves the draft.

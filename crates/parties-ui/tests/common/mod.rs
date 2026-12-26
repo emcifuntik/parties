@@ -9,12 +9,22 @@
 
 #![allow(dead_code, reason = "each test file uses its own part of the harness")]
 
+pub mod at_rest;
 pub mod audit;
 pub mod chat;
+pub mod entrance;
 pub mod key;
 pub mod links;
+pub mod looks;
+pub mod own;
+pub mod people;
+pub mod phone;
+pub mod phone_chat;
+pub mod room;
 pub mod screens;
 pub mod strip;
+pub mod viewer;
+pub mod voice;
 
 use std::time::{Duration, Instant};
 
@@ -236,7 +246,12 @@ impl Harness {
         self.press_at((x + width * along, y + height / 2.0), button);
     }
 
-    /// The same at a place of the window.
+    /// A left click at a point.
+    pub fn click_at(&mut self, at: (f32, f32)) {
+        self.press_at(at, MouseButton::Left);
+    }
+
+    /// The same with any button.
     pub fn press_at(&mut self, (x, y): (f32, f32), button: MouseButton) {
         self.tree.mouse_move(x, y);
         self.tree.mouse_down(x, y, button);

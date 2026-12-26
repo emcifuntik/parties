@@ -30,12 +30,15 @@
 //!   [`chat_scroll`]: where the list of messages is scrolled.
 //!   [`to_newest`]: the button down to the newest message.
 //!   [`file_name`]: the name of a file where it is too long for its place.
-//!   [`picture_caption`]: the line under a picture.
+//!   [`picture_caption`]: the line under a picture. `message_facts` and
+//!   `mentions`: what a message says of itself and how a mention is
+//!   written, for the desktop and the phone.
 //! - [`room_stage`]: the voice room in the middle panel; a tile for everyone
 //!   in it and for every stream. [`person_tile`]: the tiles of the people.
-//!   [`stream_view`]: the same panel while a
-//!   stream is watched. [`stream_strip`]: the streams and the people under
-//!   it. [`pop_out`]: what the window of a stream that was
+//!   [`stream_view`]: the same panel while a stream is watched.
+//!   [`stream_strip`]: the streams and the people under it.
+//!   [`stream_picture`]: the picture of a stream, live or a still.
+//!   [`pop_out`]: what the window of a stream that was
 //!   popped out draws.
 //! - [`diagnostics`]: the diagnostics card of a stream and of a share of
 //!   the user, and the overlay that shows the session as a whole.
@@ -51,6 +54,8 @@
 //!   pages that are saved with a button. The other
 //!   pages: [`party_channels`], [`party_roles`], [`party_members`] (with
 //!   [`member_name`]), [`party_codes`], [`party_audit`].
+//! - [`phone`]: the other root, for a screen held in the hand; tabs with
+//!   stacked pages in place of panels side by side.
 //! - [`surface`], [`avatar`], [`icon`]: the pieces they are built from.
 //!   [`slider`]: the one slider of the window.
 //!   [`control`]: what every button, row and card that can be pressed is
@@ -93,6 +98,8 @@ pub mod list_popup;
 mod member_hold;
 pub mod member_list;
 mod member_name;
+pub(crate) mod mentions;
+pub(crate) mod message_facts;
 pub mod message_list;
 mod message_text;
 mod move_to_room;
@@ -107,11 +114,13 @@ mod party_profile;
 pub mod party_roles;
 pub mod party_settings;
 mod person_tile;
+pub mod phone;
 pub(crate) mod picture;
 mod picture_caption;
 pub mod picture_crop;
 mod picture_menu;
 pub mod picture_viewer;
+mod picture_viewing;
 pub mod pop_out;
 pub mod profile_card;
 pub mod prompts;
@@ -130,6 +139,8 @@ pub mod share_picker;
 pub mod shell;
 mod slider;
 mod stage_grid;
+pub mod stream_fullscreen;
+pub(crate) mod stream_picture;
 mod stream_still;
 pub mod stream_strip;
 mod stream_tile;
@@ -143,6 +154,7 @@ mod unsaved_bar;
 pub mod updates_card;
 pub mod voice_block;
 pub mod voice_menus;
+pub(crate) mod window_root;
 
 use std::{
     collections::HashSet,
@@ -379,6 +391,12 @@ impl<L: PartialEq, K: Eq + Hash> Arrivals<L, K> {
                 first
             }
         }
+    }
+
+    /// The next list is drawn for the first time, whichever it is: this one
+    /// goes out of sight, and stands still when it is seen again.
+    pub(crate) fn forget(&self) {
+        *self.opened.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 }
 

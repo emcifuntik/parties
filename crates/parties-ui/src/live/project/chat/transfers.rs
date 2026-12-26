@@ -2,10 +2,12 @@
 
 use parties_core::{TransferKind, TransferStatus};
 
+use super::super::super::effect::ChatKey;
 use super::super::super::source::{ChatData, PartyData, TransferData};
 use super::super::super::text;
 use super::super::super::view::AttachingRows;
-use crate::model::{FileKind, Transfer, Upload};
+use super::super::party::PartyView;
+use crate::model::{ChannelId, FileKind, FilesComing, Transfer, Upload};
 
 /// How far a file is, as the window says it.
 pub(super) fn transfer_state(transfer: &TransferData) -> Transfer {
@@ -59,4 +61,20 @@ pub(in crate::live) fn uploads(
         })
         .chain(on_the_way)
         .collect()
+}
+
+/// Whether files the user chose are on their way, seen from the chat of
+/// `channel`. They stay those of the session they were chosen in: a party that
+/// was left and joined again gets none of them.
+pub(super) fn files_coming(party: &PartyView<'_>, channel: ChannelId) -> FilesComing {
+    let here = ChatKey {
+        session: party.session,
+        party: party.party,
+        channel: channel.0,
+    };
+    match party.view.files_coming {
+        None => FilesComing::No,
+        Some(chat) if chat == here => FilesComing::Here,
+        Some(_) => FilesComing::Elsewhere,
+    }
 }

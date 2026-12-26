@@ -309,7 +309,8 @@ impl ShellState {
             Layer::PictureViewer => WayOut::Command(Command::ClosePicture),
             Layer::Rename => WayOut::Command(Command::CancelRename),
             Layer::HotkeyCapture => WayOut::Command(Command::CancelHotkeyCapture),
-            Layer::ProfileCard(user) => WayOut::Command(Command::ToggleProfileCard(user)),
+            // Not the command of its row: sent twice, that opens it again.
+            Layer::ProfileCard(_) => WayOut::Command(Command::CloseMenus),
             Layer::ChatDrawer => WayOut::Command(Command::CloseChatDrawer),
             Layer::Editing => WayOut::Command(Command::CancelEdit),
             Layer::Replying => WayOut::Command(Command::CancelReply),

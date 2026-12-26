@@ -149,8 +149,9 @@
 //!   fails ([`route::chat_changed`]), not with every projection.
 //! - **Read** means that the end is on show: the panel says when it comes
 //!   into view and leaves it ([`Command::ChatEndInView`]), somebody looks at
-//!   the window ([`LiveCore::set_attended`]), it is on the chat, and its
-//!   window reaches the newest message (`route::reading`).
+//!   the window ([`LiveCore::set_attended`]), it is on the chat (not on a
+//!   room, or a phone's lists), and its window reaches the newest message
+//!   (`route::reading`).
 //! - **Back to the newest messages**, after paging far back or after a
 //!   jump to an old message: when the user sends, presses the channel in
 //!   the list again, or the button there ([`Command::ShowNewestMessages`]).
@@ -725,9 +726,12 @@
 
 pub mod authenticator;
 pub mod cameras;
+mod counters;
 pub mod diagnostics;
 mod driver;
 pub mod effect;
+mod error;
+mod files;
 pub mod limits;
 pub mod lists;
 mod options;
@@ -744,21 +748,22 @@ pub mod text;
 pub mod updates;
 pub mod video;
 pub mod view;
+mod zone;
 
 use std::sync::Arc;
 
 use lurq::core::effect::Effect as Watch;
 use parties_core::{Engine, PlatformServices};
-use parties_store::{Store, StoreError};
+use parties_store::Store;
 use tokio::task::JoinHandle;
 
 pub use self::driver::ThumbnailCounters;
 use self::driver::{Places, Shared};
 pub use self::effect::{Effect, Outcome};
+pub use self::error::LiveError;
+pub use self::files::{ChooseFiles, FileRequest, files_left_out};
 use self::limits::STOP_POLL;
-pub use self::options::{
-    ApplyOn, ChooseFiles, Clipboard, FileRequest, FullScreen, LiveOptions, Observer, OpenLink, Wake,
-};
+pub use self::options::{ApplyOn, Clipboard, FullScreen, LiveOptions, Observer, OpenLink, Wake};
 pub use self::project::project;
 pub use self::route::{route, settle};
 pub use self::source::{
@@ -766,37 +771,10 @@ pub use self::source::{
 };
 use self::view::Owned;
 pub use self::view::ViewState;
-#[cfg(doc)]
-use crate::ShellState;
 use crate::l10n;
 use crate::view_model::ShellModel;
-
-/// Why a live core could not be started.
-#[derive(Debug)]
-pub enum LiveError {
-    /// The client database could not be read.
-    Store(StoreError),
-    /// The runtime of the engine is shutting down.
-    ShuttingDown,
-}
-
-impl core::fmt::Display for LiveError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            Self::Store(error) => write!(f, "the client database could not be read: {error}"),
-            Self::ShuttingDown => f.write_str("the runtime is shutting down"),
-        }
-    }
-}
-
-impl std::error::Error for LiveError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Store(error) => Some(error),
-            Self::ShuttingDown => None,
-        }
-    }
-}
+#[cfg(doc)]
+use crate::{Command, ShellState};
 
 /// A running live core: the view model it feeds, and the way to stop it.
 ///
@@ -882,6 +860,7 @@ impl LiveCore {
         };
         let first = project(&sources, &view, platform.now().unix_millis());
         let (effects, queues) = driver::effect_queues();
+        let abilities = options.abilities();
         let shared = Arc::new(Shared::new(
             engine,
             platform,
@@ -895,34 +874,9 @@ impl LiveCore {
             let shared = Arc::clone(&shared);
             Arc::new(move |model: &ShellModel, command| shared.command(model, command))
         });
+        model.set_abilities(abilities);
         let places = Places::new();
-        let tasks = vec![
-            tokio::spawn(driver::run_effects(
-                Arc::clone(&shared),
-                model.clone(),
-                queues,
-                places.clone(),
-            )),
-            tokio::spawn(driver::follow(Arc::clone(&shared), model.clone())),
-            tokio::spawn(driver::follow_audio(Arc::clone(&shared), model.clone())),
-            tokio::spawn(driver::keep_chat(Arc::clone(&shared), model.clone())),
-            tokio::spawn(driver::keep_stream(Arc::clone(&shared), model.clone())),
-            tokio::spawn(driver::keep_camera(Arc::clone(&shared))),
-            tokio::spawn(driver::keep_stills(Arc::clone(&shared))),
-            tokio::spawn(driver::keep_pictures(Arc::clone(&shared), model.clone())),
-            tokio::spawn(driver::keep_thumbnails(Arc::clone(&shared), model.clone())),
-            tokio::spawn(driver::keep_camera_preview(
-                Arc::clone(&shared),
-                model.clone(),
-            )),
-            tokio::spawn(driver::follow_encoders(Arc::clone(&shared), model.clone())),
-            tokio::spawn(driver::keep_diagnostics(Arc::clone(&shared), model.clone())),
-            tokio::spawn(driver::keep_previews(Arc::clone(&shared))),
-            tokio::spawn(driver::keep_viewer(Arc::clone(&shared), model.clone())),
-            tokio::spawn(driver::follow_queries(Arc::clone(&shared), model.clone())),
-            tokio::spawn(driver::follow_kept(Arc::clone(&shared), model.clone())),
-            tokio::spawn(driver::keep_lookup(Arc::clone(&shared), model.clone())),
-        ];
+        let tasks = driver::start_tasks(&shared, &model, queues, &places);
         // The composer's text is the toolkit's: it changes without a
         // command. lurq runs this whenever it was written, on the thread
         // that wrote it; all it does is look at the clock.
@@ -1003,37 +957,6 @@ impl LiveCore {
         work: impl FnOnce(&mut Store) -> R + Send + 'static,
     ) -> Option<R> {
         self.shared.engine()?.with_store(work).await
-    }
-
-    /// What became of the pictures of the streams on show, counted from
-    /// the start of the core: how many were copied into a surface of the
-    /// window, which is one copy each, how many were handed over as a
-    /// texture of the graphics card, and how many could not be drawn.
-    /// For a test and for a diagnostics view: a picture that is not on
-    /// show is neither.
-    #[must_use]
-    pub fn picture_counters(&self) -> video::PictureCounters {
-        self.shared.picture_counters()
-    }
-
-    /// What became of the small pictures of the share dialog, counted
-    /// from the start of the core: how many the window was given, how
-    /// many rounds over the listed sources ended, and how often the
-    /// dialog asked again what there is to share. Nothing of it moves
-    /// while the dialog is closed. For a test.
-    #[must_use]
-    pub fn thumbnail_counters(&self) -> ThumbnailCounters {
-        self.shared.thumbnail_counters()
-    }
-
-    /// How many samples of the diagnostics the core has taken since it
-    /// started. A sample is taken once a second while a diagnostics card
-    /// or the overlay is on show, and none otherwise: the count then
-    /// stands still, and so do the counts of what the engine samples for
-    /// a diagnostics view (`parties_core::DiagnosticsControl`).
-    #[must_use]
-    pub fn diagnostics_samples(&self) -> u64 {
-        self.shared.diagnostics_samples()
     }
 
     /// Whether every effect a command asked for has been run to its end.

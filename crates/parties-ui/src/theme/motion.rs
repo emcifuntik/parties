@@ -29,6 +29,8 @@
 //! in [`duration::FAST`], and what is part of the layout (a panel, a row)
 //! is there, or gone, at once. Colours still blend: a blend is no motion.
 
+use std::time::Duration;
+
 use lurq::{
     animation::{
         AnimatableProperty, Animation, AnimationFillMode, Keyframes, KeyframesId, Transition,
@@ -153,13 +155,16 @@ impl Motion {
             (Self::Full, Enter::Notice(lines)) => {
                 (Frames::NoticeIn(lines), duration::SLOW, easing::SPRING)
             }
+            // The toolkit carries these two itself, for as long as
+            // [`Self::carried`] says.
+            (Self::Full, Enter::Sheet | Enter::StackedPage) => return None,
             // What lies over the window still fades; what is in the layout
             // is there at once.
             (
                 Self::Reduced,
                 Enter::Fade | Enter::Layer | Enter::Dialog | Enter::MenuBelow | Enter::MenuAbove,
             ) => (Frames::FadeIn, duration::FAST, easing::STANDARD),
-            (Self::Reduced, Enter::View | Enter::Page) => {
+            (Self::Reduced, Enter::View | Enter::Page | Enter::Sheet | Enter::StackedPage) => {
                 (Frames::FadeIn, duration::FAST, easing::STANDARD)
             }
             (Self::Reduced, Enter::Row | Enter::Tile | Enter::SidePanel | Enter::Notice(_)) => {
@@ -199,9 +204,16 @@ impl Motion {
                 (Frames::NoticeOut(lines), duration::BASE, easing::STANDARD)
             }
             (Self::Full, Exit::Row(row)) => (Frames::RowOut(row), duration::SLOW, easing::STANDARD),
+            // As it comes in: see [`Self::enter`].
+            (Self::Full, Exit::Sheet) => return None,
             (
                 Self::Reduced,
-                Exit::Fade | Exit::Layer | Exit::Dialog | Exit::MenuBelow | Exit::MenuAbove,
+                Exit::Fade
+                | Exit::Layer
+                | Exit::Dialog
+                | Exit::MenuBelow
+                | Exit::MenuAbove
+                | Exit::Sheet,
             ) => (Frames::FadeOut, duration::FAST, easing::STANDARD),
             (Self::Reduced, Exit::Linger) => (Frames::FadeOut, duration::FAST, easing::STANDARD),
             (Self::Reduced, Exit::SidePanel | Exit::Notice(_) | Exit::Row(_)) => return None,
@@ -211,6 +223,23 @@ impl Motion {
                 .duration_ms(duration)
                 .easing(easing),
         )
+    }
+
+    /// How long the toolkit takes to carry a sheet or a stacked page in or
+    /// out, along its own spring: a finger can take hold of both on the way.
+    /// Nothing when motion is reduced: they fade where they stand.
+    pub const fn carried(self) -> Duration {
+        Duration::from_millis(self.moving(duration::SLOW))
+    }
+
+    /// [`Self::carried`] for a stacked page, which the toolkit itself fades
+    /// in and out where `fades`: it does when the system asks for less
+    /// motion, and does not know of a user who asked only this application.
+    pub const fn stacked(self, fades: bool) -> Duration {
+        match self {
+            Self::Reduced if fades => Duration::from_millis(duration::FAST),
+            _ => self.carried(),
+        }
     }
 
     /// How long a transition of an element's place or size takes: nothing
@@ -255,6 +284,12 @@ pub enum Enter {
     SidePanel,
     /// A notice of so many lines: it takes its height and comes down.
     Notice(NoticeLines),
+    /// A sheet: it comes up from the lower edge of the window
+    /// ([`Motion::carried`]).
+    Sheet,
+    /// A page that comes in from the side over the page it was opened from
+    /// ([`Motion::carried`]).
+    StackedPage,
 }
 
 /// The ways an element leaves.
@@ -278,6 +313,8 @@ pub enum Exit {
     /// A row of a list: it fades and gives its height back, and the rows
     /// under it move up.
     Row(ListRow),
+    /// A sheet: it goes down again ([`Motion::carried`]).
+    Sheet,
 }
 
 /// The rows that leave a list by giving their place back: a keyframe needs
@@ -637,145 +674,4 @@ pub fn clear(color: Color) -> Color {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const ENTERS: [Enter; 14] = [
-        Enter::Fade,
-        Enter::Layer,
-        Enter::Dialog,
-        Enter::MenuBelow,
-        Enter::MenuAbove,
-        Enter::View,
-        Enter::Page,
-        Enter::Row,
-        Enter::Tile,
-        Enter::SidePanel,
-        Enter::Notice(NoticeLines::One),
-        Enter::Notice(NoticeLines::Two),
-        Enter::Notice(NoticeLines::Three),
-        Enter::Notice(NoticeLines::Banner),
-    ];
-    const EXITS: [Exit; 14] = [
-        Exit::Fade,
-        Exit::Linger,
-        Exit::Layer,
-        Exit::Dialog,
-        Exit::MenuBelow,
-        Exit::MenuAbove,
-        Exit::SidePanel,
-        Exit::Notice(NoticeLines::One),
-        Exit::Notice(NoticeLines::Two),
-        Exit::Notice(NoticeLines::Three),
-        Exit::Notice(NoticeLines::Banner),
-        Exit::Row(ListRow::RoomMember),
-        Exit::Row(ListRow::RoomMemberApart),
-        Exit::Row(ListRow::Member),
-    ];
-
-    #[test]
-    fn every_keyframe_id_is_its_own() {
-        let mut ids: Vec<u16> = all_keyframes()
-            .iter()
-            .map(|keyframes| keyframes.id.get())
-            .collect();
-        let count = ids.len();
-        ids.sort_unstable();
-        ids.dedup();
-        assert_eq!(ids.len(), count);
-    }
-
-    #[test]
-    fn every_animation_names_keyframes_the_tree_is_given() {
-        let known: Vec<KeyframesId> = all_keyframes()
-            .iter()
-            .map(|keyframes| keyframes.id)
-            .collect();
-        for motion in [Motion::Full, Motion::Reduced] {
-            for enter in ENTERS {
-                if let Some(animation) = motion.enter(enter) {
-                    assert!(known.contains(&animation.keyframes), "{enter:?}");
-                }
-            }
-            for exit in EXITS {
-                if let Some(animation) = motion.exit(exit) {
-                    assert!(known.contains(&animation.keyframes), "{exit:?}");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn nothing_takes_longer_than_the_slowest_step() {
-        for motion in [Motion::Full, Motion::Reduced] {
-            let enters = ENTERS.into_iter().filter_map(|enter| motion.enter(enter));
-            let exits = EXITS.into_iter().filter_map(|exit| motion.exit(exit));
-            for animation in enters.chain(exits) {
-                let millis = animation.duration.as_millis();
-                assert!((100..=u128::from(duration::SLOWER)).contains(&millis));
-            }
-        }
-    }
-
-    #[test]
-    fn reduced_motion_only_fades() {
-        let fades = [Frames::FadeIn.id(), Frames::FadeOut.id()];
-        for enter in ENTERS {
-            if let Some(animation) = Motion::Reduced.enter(enter) {
-                assert!(fades.contains(&animation.keyframes), "{enter:?}");
-                assert_eq!(animation.duration.as_millis(), u128::from(duration::FAST));
-            }
-        }
-        for exit in EXITS {
-            if let Some(animation) = Motion::Reduced.exit(exit) {
-                assert!(fades.contains(&animation.keyframes), "{exit:?}");
-            }
-        }
-        // What is part of the layout is there, or gone, at once.
-        assert!(Motion::Reduced.enter(Enter::SidePanel).is_none());
-        assert!(Motion::Reduced.exit(Exit::SidePanel).is_none());
-        assert!(
-            Motion::Reduced
-                .exit(Exit::Notice(NoticeLines::One))
-                .is_none()
-        );
-        assert!(Motion::Reduced.slide().duration.is_zero());
-        assert!(!Motion::Full.slide().duration.is_zero());
-    }
-
-    /// The largest share of its way a movement covers in one frame of
-    /// `frame` milliseconds, the first frame included.
-    fn largest_step(easing: &lurq::animation::Easing, duration: f64, frame: f64) -> f64 {
-        let at = |millis: f64| easing.evaluate((millis / duration).min(1.0));
-        let frames = (duration / frame).ceil() as u32;
-        (0..frames)
-            .map(|index| at(f64::from(index + 1) * frame) - at(f64::from(index) * frame))
-            .fold(0.0, f64::max)
-    }
-
-    #[test]
-    fn no_frame_carries_a_movement() {
-        // A movement is seen as one when no frame of it holds most of the
-        // way: at sixty frames a second none more than a fifth, and a
-        // first frame that took fifty milliseconds (the frame after a
-        // press renders and lays out anew) no more than two fifths.
-        const SIXTY: f64 = 1000.0 / 60.0;
-        const SLOW_FIRST: f64 = 50.0;
-        let enters = ENTERS
-            .into_iter()
-            .filter_map(|enter| Motion::Full.enter(enter));
-        let exits = EXITS.into_iter().filter_map(|exit| Motion::Full.exit(exit));
-        let slide = Motion::Full.slide();
-        let all = enters
-            .chain(exits)
-            .map(|animation| (animation.easing, animation.duration))
-            .chain([(slide.easing, slide.duration)]);
-        for (easing, duration) in all {
-            let millis = duration.as_secs_f64() * 1000.0;
-            let step = largest_step(&easing, millis, SIXTY);
-            assert!(step <= 0.2, "{easing:?} in {millis} ms: {step}");
-            let first = easing.evaluate((SLOW_FIRST / millis).min(1.0));
-            assert!(first <= 0.4, "{easing:?} in {millis} ms: {first}");
-        }
-    }
-}
+mod tests;

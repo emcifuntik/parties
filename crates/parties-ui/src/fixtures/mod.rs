@@ -17,6 +17,7 @@ mod notices;
 mod party_admin;
 mod people;
 mod strip;
+mod voice;
 
 use std::path::{Path, PathBuf};
 
@@ -32,6 +33,7 @@ pub use self::{
     party_admin::{ROLE_ADMIN, ROLE_EVERYONE, ROLE_MEMBER, ROLE_MODERATOR, ROLE_OWNER},
     people::{glass_people, glass_quiet_members},
     strip::glass_strip,
+    voice::{glass_room, going_in, going_in_elsewhere, unheard},
 };
 use crate::msg;
 use crate::{
@@ -449,7 +451,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         members_panel_open: true,
         moves: MemberMoves::default(),
         me: SelfState {
-            room: Some(RoomRef::new(ROOM_GENERAL, "General")),
+            room: Some(RoomRef::here(ROOM_GENERAL, "General", NIGHT_SHIFT)),
             latency_ms: Some(24),
             ..SelfState::new(USER_TUXICK, "tuxick", tuxick)
         },
@@ -555,14 +557,6 @@ fn glass_hotkeys() -> Hotkeys {
     }
     hotkeys.capturing = Some(HotkeyAction::ToggleCamera);
     hotkeys
-}
-
-/// The voice room of the Glass design: the party with the room the user is
-/// in, in the middle panel.
-pub fn glass_room(pictures: &Pictures) -> ShellState {
-    let mut state = glass_shell(pictures);
-    state.center = CenterView::Room;
-    state
 }
 
 /// The streams grid of the Glass design: two screens and two cameras live
@@ -833,11 +827,10 @@ pub const FIXTURE_PHRASE: [&str; PHRASE_WORDS] = [
 /// a passkey.
 pub fn glass_welcome(pictures: &Pictures) -> ShellState {
     let mut state = glass_home(pictures);
-    state.onboarding = Some(Onboarding::Create(CreateIdentity {
-        name: "tuxick".to_owned(),
-        picture: None,
-        home: KeyHome::Passkey,
-    }));
+    state.onboarding = Some(Onboarding::Create(CreateIdentity::new(
+        "tuxick".to_owned(),
+        KeyHome::Passkey,
+    )));
     state
 }
 
@@ -846,7 +839,7 @@ pub fn glass_welcome(pictures: &Pictures) -> ShellState {
 pub fn glass_restore(pictures: &Pictures) -> ShellState {
     let mut state = glass_welcome(pictures);
     state.onboarding = Some(Onboarding::Restore(RestoreIdentity {
-        phrase: format!("{} ec", FIXTURE_PHRASE[..7].join(" ")),
+        phrase: format!("{} ec", FIXTURE_PHRASE[..7].join(" ")).into(),
         ..RestoreIdentity::new()
     }));
     state
@@ -856,7 +849,7 @@ pub fn glass_restore(pictures: &Pictures) -> ShellState {
 pub fn glass_backup(pictures: &Pictures) -> ShellState {
     let mut state = glass_welcome(pictures);
     state.onboarding = Some(Onboarding::Backup(BackupPhrase {
-        words: FIXTURE_PHRASE.map(str::to_owned).to_vec(),
+        words: FIXTURE_PHRASE.map(str::to_owned).to_vec().into(),
         written: true,
         in_passkey: false,
     }));
@@ -1035,7 +1028,7 @@ pub fn glass_key_changed(pictures: &Pictures) -> ShellState {
 pub fn glass_join(pictures: &Pictures) -> ShellState {
     let mut state = glass_home(pictures);
     state.join = Some(JoinDialog {
-        code: FIXTURE_JOIN_CODE.to_owned(),
+        code: FIXTURE_JOIN_CODE.to_owned().into(),
         holds: JoinHolds::Party {
             address: FIXTURE_PARTY_ADDRESS.to_owned(),
             admits: true,

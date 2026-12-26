@@ -202,7 +202,7 @@ own (`crates/parties-ui/src/mcp/`, `apps/parties-desktop/src/driven.rs`):
 
 | Tool | What it does |
 |---|---|
-| `app_state` | The state of the window as JSON, a hash of it, and what the client asked of the system |
+| `app_state` | The state of the window as JSON, a hash of it, and what the client asked of the system. A recovery phrase, a PIN and a join code are `Secret` in the state. The one exception is `system.clipboard`: it holds what was copied last, whole, also a code or a phrase after "Copy", which the scenarios read |
 | `layout_tree` | Every element with its place, classes and text, in pixels of a screenshot |
 | `record_frames` | Starts recording the frames the window presents: all of it, an element by its id, or a rectangle |
 | `frames_sheet` | Ends the recording when no frame came for a while and writes the contact sheet with its measures |

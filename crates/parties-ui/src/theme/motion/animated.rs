@@ -61,6 +61,11 @@ pub trait Animated: Sized {
     #[must_use]
     fn pressable(self) -> Self;
 
+    /// A row a finger presses: it fills with `fill` for as long as it is
+    /// held, blending from nothing. For an element with no fill of its own.
+    #[must_use]
+    fn press_fill(self, fill: Color) -> Self;
+
     /// A control the keyboard can stand on shows a ring in `ring` while
     /// it does.
     #[must_use]
@@ -133,6 +138,12 @@ macro_rules! animated {
             fn pressable(self) -> Self {
                 self.active(|style| style.opacity(PRESSED_OPACITY))
                     .transition(dim())
+            }
+
+            fn press_fill(self, fill: Color) -> Self {
+                self.background(clear(fill))
+                    .active(move |style| style.background(fill))
+                    .transition(self::fill())
             }
 
             fn ringed(self, ring: Color) -> Self {

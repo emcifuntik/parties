@@ -1,0 +1,75 @@
+[package]
+name = "parties-ios"
+description = "The Parties 2.0 client for iOS: puts the engine, the client database, the keychain, the sound and the window together, and gives them the phone."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# An application of a system (docs/architecture/18-ios-client.md section 2).
+# The wrapper of UIKit among our dependencies is winit's, for an older `objc2`
+# than ours, so the modules under `src/ios/` that call the system allow
+# `unsafe`, each by itself. The crate so cannot take the workspace table, which forbids it. Its own denies `unsafe`
+# everywhere else, keeps the rest of the workspace rules, and adds the ones
+# that keep `unsafe` honest.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+
+# On another system the crate has the rules alone, which are tested there, and
+# a program that says so.
+[dependencies]
+# The texts of this client, and which language is in use.
+parties-l10n = { path = "../../crates/parties-l10n" }
+# What the clients for phones share: the client put together, and what follows
+# it for the phone.
+parties-phone = { path = "../../crates/parties-phone" }
+# The window.
+parties-ui = { path = "../../crates/parties-ui" }
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
+thiserror = { version = "2", default-features = false, features = ["std"] }
+# Where it is said who looks at the window (MIT).
+tokio = { version = "1.44", default-features = false, features = ["sync"] }
+# Logs (MIT).
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+# The sound of the phone.
+parties-audio = { path = "../../crates/parties-audio" }
+# The engine: sessions, the mirror of each server's state, voice, and the
+# network of the noise suppression, which only the clients carry.
+parties-core = { path = "../../crates/parties-core", features = ["denoise"] }
+# The decoders. With the assembly routines of the AV1 decoder on the
+# processor, as in the other clients: many iPhones have no other for AV1.
+parties-encdec = { path = "../../crates/parties-encdec", features = ["software-av1-asm"] }
+# The keychain.
+parties-store = { path = "../../crates/parties-store" }
+# Where the logs go: the standard error of the program (MIT).
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+# Foundation, the runtime of Objective-C for UIKit, the main queue, and the
+# notifications, in the versions the sound of the phone and the client for
+# macOS bring (Zlib OR Apache-2.0 OR MIT).
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "CFDictionary", "CFNumber", "CFString", "CFURL", "objc2"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSDate", "NSError", "NSFileManager", "NSLocale", "NSNotification", "NSObject", "NSOperation", "NSPathUtilities", "NSRange", "NSSet", "NSString", "NSTimeZone", "NSURL", "NSUUID", "NSValue", "block2"] }
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "bitflags", "UNNotification", "UNNotificationAction", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+
+[dev-dependencies]
+# The directory of a test for the data of the client.
+tempfile = "3"
+
+[build-dependencies]
+# Makes a function of each message in `l10n/`, and checks the files.
+parties-l10n-build = { path = "../../crates/parties-l10n-build" }

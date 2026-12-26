@@ -4,15 +4,16 @@ Parties is under the [MIT licence](LICENSE). It contains the work of others, und
 
 ## The programs
 
-The client and the server each come with `THIRD-PARTY-NOTICES.txt`: every crate and library that is linked into the
-programs of that package, with its licence and copyright texts. The file is made from the build itself, for the client
-or for the server:
+The client, the server and the client for Android each come with `THIRD-PARTY-NOTICES.txt`: every crate and library that
+is linked into the programs of that package or packed beside them, with its licence and copyright texts. The file is
+made from the build itself, for each of the three:
 
 ```bash
-cargo run -p parties-release -- licences <client|server> --out <folder> [--target <triple>]
+cargo run -p parties-release -- licences <client|server|android> --out <folder> [--target <triple>]
 ```
 
-The command also writes a bill of materials (CycloneDX) for every program. How the list is put together, and what to do
+The command also writes a bill of materials (CycloneDX) for every program. For Android it reads what Gradle and the NDK
+say, and Gradle calls it for every release package. How the list is put together, and what to do
 when a crate brings no licence text, is in
 [docs/architecture/11-quality-and-release.md](docs/architecture/11-quality-and-release.md), section 5.4. Which licences
 a dependency may have is in [deny.toml](deny.toml).
@@ -30,6 +31,7 @@ a dependency may have is in [deny.toml](deny.toml).
 | The font of codes and fingerprints, Geist Mono | `crates/parties-ui/fonts/GeistMono.ttf` | [Geist](https://github.com/vercel/geist-font) | OFL-1.1, Copyright 2024 The Geist Project Authors, in `crates/parties-ui/fonts/GeistMono-OFL.txt` |
 | A copy of the crate swash 0.2.10 with corrections of ours | `vendor/swash/` | [swash](https://github.com/dfrg/swash) | MIT or Apache-2.0, Copyright (c) 2020 Chad Brokaw, in `vendor/swash/LICENSE-MIT` and `vendor/swash/LICENSE-APACHE` |
 | A copy of the crate cosmic-text 0.19.0 with corrections of ours | `vendor/cosmic-text/` | [cosmic-text](https://github.com/pop-os/cosmic-text) | MIT or Apache-2.0, Copyright (c) 2022 System76, in `vendor/cosmic-text/LICENSE-MIT` and `vendor/cosmic-text/LICENSE-APACHE` |
+| A copy of the crate jni-sys 0.4.1 with a correction of ours, in the client for Android alone | `vendor/jni-sys/` | [jni-sys](https://github.com/jni-rs/jni-sys) | MIT or Apache-2.0, Copyright (c) 2015 The rust-jni-sys Developers, in `vendor/jni-sys/LICENSE-MIT` and `vendor/jni-sys/LICENSE-APACHE` |
 
 Both fonts are built into the client. Their names in the files were changed to "Parties Inter" and "Parties Geist
 Mono", by `crates/parties-ui/fonts/rename.py`, so that a font of the original name on somebody's computer is not taken

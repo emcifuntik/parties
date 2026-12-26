@@ -1,0 +1,35 @@
+plugins { id 'com.android.application' }
+
+apply from: 'licences.gradle'
+
+android {
+  namespace 'app.parties.client'
+  compileSdk 36
+  defaultConfig {
+    applicationId 'app.parties.client'
+    // The API level ../../build.ps1 builds the library for.
+    minSdk 29
+    targetSdk 36
+    // Both are written by .github/scripts/set_version.py, which has the rule of the number. It writes 0 for a
+    // version that has none, and the Android plugin packs nothing then: it asks for 1 at least.
+    versionCode 9000
+    versionName '0.0.0'
+  }
+  buildTypes {
+    release {
+      minifyEnabled true
+      shrinkResources true
+      proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+    }
+  }
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+}
+
+dependencies {
+  // The version whose C++ `android-activity` builds.
+  implementation 'androidx.games:games-activity:4.4.0'
+  implementation 'androidx.appcompat:appcompat:1.6.1'
+}

@@ -25,7 +25,7 @@ pub struct Crate {
     pub name: String,
     /// Its version.
     pub version: String,
-    /// Whether it is one of this workspace.
+    /// Whether it is one of this repository.
     pub ours: bool,
     /// The registry or the repository it comes from, as cargo writes it.
     pub source: Option<String>,
@@ -51,7 +51,7 @@ pub struct Linked {
 }
 
 impl Linked {
-    /// The crate `name` of the workspace.
+    /// The crate `name`, one of ours.
     fn package(&self, name: &str) -> Result<&Id, ReleaseError> {
         self.crates
             .iter()
@@ -100,14 +100,25 @@ impl Linked {
     }
 }
 
-/// The crates that are linked into the `packages` of the workspace at
-/// `root`, built together for `target`: without what only a build script, a
-/// macro or a test needs.
+/// The folders of our own crates in the repository. Everything else in it is a
+/// crate of others with a correction of ours (`vendor/`), and has to have the
+/// text of its licence.
+const OURS: [&str; 2] = ["apps", "crates"];
+
+/// The crates that are linked into the `packages` of the workspace in the
+/// folder `workspace` of the `repository`, built together for `target`:
+/// without what only a build script, a macro or a test needs.
 ///
 /// # Errors
 ///
 /// A [`ReleaseError`] when cargo refuses, or answers what is not understood.
-pub fn read(root: &Path, packages: &[&str], target: &str) -> Result<Linked, ReleaseError> {
+pub fn read(
+    repository: &Path,
+    workspace: &str,
+    packages: &[&str],
+    target: &str,
+) -> Result<Linked, ReleaseError> {
+    let root = &repository.join(workspace);
     let mut tree = cargo(root);
     tree.args(["tree", "--locked", "--target", target])
         .args(["--edges", "normal,no-proc-macro"])
@@ -124,7 +135,8 @@ pub fn read(root: &Path, packages: &[&str], target: &str) -> Result<Linked, Rele
         .map_err(|error| ReleaseError::refused(format!("cargo metadata: {error}")))?;
     let lock = root.join("Cargo.lock");
     let digests = read_lock(&fs::read_to_string(&lock).map_err(file(&lock))?)?;
-    let described = describe(&metadata, &digests);
+    let ours = OURS.map(|folder| repository.join(folder));
+    let described = describe(&metadata, &digests, &ours);
 
     let crates = needs
         .keys()
@@ -182,22 +194,27 @@ fn read_lock(text: &str) -> Result<BTreeMap<Id, String>, ReleaseError> {
         .collect())
 }
 
-/// What the crates say about themselves.
-fn describe(metadata: &Value, digests: &BTreeMap<Id, String>) -> BTreeMap<Id, Crate> {
+/// What the crates say about themselves. The ones below a folder of `ours` are
+/// our own: a workspace has only some of them as its members.
+fn describe(
+    metadata: &Value,
+    digests: &BTreeMap<Id, String>,
+    ours: &[PathBuf],
+) -> BTreeMap<Id, Crate> {
     let list = |value: &Value| -> Vec<String> {
         let items = value.as_array().into_iter().flatten();
         items.filter_map(Value::as_str).map(str::to_owned).collect()
     };
-    let members = list(&metadata["workspace_members"]);
     let packages = metadata["packages"].as_array().into_iter().flatten();
     packages
         .filter_map(|package| {
             let field = |name: &str| package[name].as_str().map(str::to_owned);
             let id = (field("name")?, field("version")?);
+            let folder = Path::new(&field("manifest_path")?).parent()?.to_owned();
             let one = Crate {
                 name: id.0.clone(),
                 version: id.1.clone(),
-                ours: members.contains(&field("id")?),
+                ours: ours.iter().any(|of_ours| folder.starts_with(of_ours)),
                 source: field("source"),
                 sha256: digests.get(&id).cloned(),
                 licence: field("license"),
@@ -208,7 +225,7 @@ fn describe(metadata: &Value, digests: &BTreeMap<Id, String>) -> BTreeMap<Id, Cr
                     .map(str::to_owned)
                     .collect(),
                 repository: field("repository"),
-                folder: Path::new(&field("manifest_path")?).parent()?.to_owned(),
+                folder,
             };
             Some((id, one))
         })

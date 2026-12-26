@@ -354,14 +354,14 @@ fn everything_late() -> Vec<KeyOutcome> {
         KeyOutcome::Step(NEW_PIN),
         KeyOutcome::Created { words: None },
         KeyOutcome::Created {
-            words: Some(vec!["word".to_owned()]),
+            words: Some(vec!["word".to_owned()].into()),
         },
         KeyOutcome::Restored,
         KeyOutcome::Added {
             key: 2,
             links: Vec::new(),
         },
-        KeyOutcome::Words(vec!["word".to_owned()]),
+        KeyOutcome::Words(vec!["word".to_owned()].into()),
         failed(AuthenticatorError::Cancelled),
         failed(AuthenticatorError::Timeout),
         KeyOutcome::Failed(KeyFailure::WrongKey),

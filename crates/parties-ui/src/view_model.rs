@@ -302,7 +302,7 @@ fn onboarding_now(stored: Option<Onboarding>, name: String, phrase: String) -> O
         Onboarding::Restore(restore) => {
             let error = restore.error.filter(|_| restore.phrase == phrase);
             Onboarding::Restore(RestoreIdentity {
-                phrase,
+                phrase: phrase.into(),
                 error,
                 ..restore
             })
@@ -417,6 +417,7 @@ struct Inner {
     holding: holding::Holding,
     stream_pictures: stream_surfaces::StreamPictures,
     chat_pictures: chat_pictures::ChatPictures,
+    platform: platform::Platform,
 }
 
 /// A cheap handle to the window's state; clones share it.
@@ -448,20 +449,12 @@ fn end_camera_drag(signals: &Signals, view: Option<&StreamView>) {
     }
 }
 
-/// Writes `value` to `signal` only when it differs, so an unchanged slice
-/// re-renders nothing.
-fn set_if_changed<T: Clone + PartialEq + Send + Sync + 'static>(signal: &Signal<T>, value: T) {
-    if signal.with_untracked(|current| *current != value) {
-        signal.set(value);
-    }
-}
-
 impl ShellModel {
     /// A model that answers commands itself, with the in-memory
     /// [`FixtureCore`]. For tests, screenshots and the example.
     pub fn new(state: ShellState) -> Self {
         let core = Mutex::new(FixtureCore::new());
-        Self::with_handler(
+        let model = Self::with_handler(
             state,
             Arc::new(move |model: &ShellModel, command| {
                 let mut state = model.snapshot();
@@ -476,7 +469,9 @@ impl ShellModel {
                     .handle_with_pin(&mut state, command, typed);
                 model.apply(state);
             }),
-        )
+        );
+        model.set_abilities(Abilities::ALL);
+        model
     }
 
     /// A model whose commands go to `handler`: the seam for the client core.
@@ -495,7 +490,7 @@ impl ShellModel {
                 _ => String::new(),
             }),
             onboarding_phrase: Signal::new(match &state.onboarding {
-                Some(Onboarding::Restore(restore)) => restore.phrase.clone(),
+                Some(Onboarding::Restore(restore)) => restore.phrase.to_string(),
                 _ => String::new(),
             }),
             onboarding: Signal::new(state.onboarding),
@@ -505,7 +500,7 @@ impl ShellModel {
                 state
                     .join
                     .as_ref()
-                    .map(|dialog| dialog.code.clone())
+                    .map(|dialog| dialog.code.to_string())
                     .unwrap_or_default(),
             ),
             dialog_name: Signal::new(
@@ -638,6 +633,7 @@ impl ShellModel {
                 holding: holding::Holding::new(),
                 stream_pictures: stream_surfaces::StreamPictures::new(),
                 chat_pictures,
+                platform: platform::Platform::new(Abilities::default()),
             }),
         }
     }
@@ -916,20 +912,12 @@ impl ShellModel {
         set_if_changed(&signals.reduce_motion, state.reduce_motion);
         set_if_changed(&signals.language, state.language);
         set_if_changed(&signals.switcher, state.switcher);
-        match &state.onboarding {
-            Some(Onboarding::Create(create)) => {
-                set_if_changed(&signals.onboarding_name, create.name.clone());
-            }
-            Some(Onboarding::Restore(restore)) => {
-                set_if_changed(&signals.onboarding_phrase, restore.phrase.clone());
-            }
-            Some(Onboarding::Backup(_)) | None => {}
-        }
+        signals.follow_first_run(&state.onboarding, None);
         set_if_changed(&signals.onboarding, state.onboarding);
         set_if_changed(&signals.home_parties, state.home.parties);
         set_if_changed(&signals.identity, state.home.identity);
         if let Some(dialog) = &state.join {
-            set_if_changed(&signals.dialog_code, dialog.code.clone());
+            set_if_changed(&signals.dialog_code, dialog.code.to_string());
             set_if_changed(&signals.dialog_name, dialog.name.clone());
         } else if signals
             .join
@@ -1328,18 +1316,6 @@ impl ShellModel {
         self.inner.signals.mention.get_untracked()
     }
 
-    pub fn members(&self) -> MemberList {
-        self.inner.signals.members.get()
-    }
-
-    pub fn member_search(&self) -> String {
-        self.inner.signals.member_search.get()
-    }
-
-    pub fn members_panel_open(&self) -> bool {
-        self.inner.signals.members_panel_open.get()
-    }
-
     pub fn me(&self) -> SelfState {
         self.inner.signals.me.get()
     }
@@ -1447,7 +1423,7 @@ impl ShellModel {
                 JoinHolds::Unfinished
             },
             server: JoinServer::Unknown,
-            code,
+            code: code.into(),
             name,
             error: None,
         }
@@ -1486,7 +1462,7 @@ impl ShellModel {
     }
 
     /// Leaves `layer` the way the rule says.
-    fn leave(&self, state: &ShellState, layer: Layer) -> KeyOutcome {
+    pub(crate) fn leave(&self, state: &ShellState, layer: Layer) -> KeyOutcome {
         match state.way_out(layer) {
             WayOut::Command(command) => {
                 self.dispatch(command);
@@ -1802,6 +1778,12 @@ impl ShellModel {
         self.inner.list_anchors[field.index()].clone()
     }
 
+    /// Whether a picture is being adjusted, whatever is done to it.
+    pub fn crop_shown(&self) -> bool {
+        let crop = &self.inner.signals.crop;
+        crop.with(|crop: &Option<PictureCrop>| crop.is_some())
+    }
+
     /// The picture being adjusted, as its slider and the drag have it
     /// right now.
     pub fn crop(&self) -> Option<PictureCrop> {
@@ -1925,6 +1907,13 @@ impl ShellModel {
         self.inner.signals.trust.get()
     }
 
+    /// Whether the join dialog is open. Cheaper to follow than what is in it,
+    /// which changes with every keystroke.
+    pub fn join_shown(&self) -> bool {
+        let join = &self.inner.signals.join;
+        join.with(|join: &Option<JoinDialog>| join.is_some())
+    }
+
     /// The join dialog with what its inputs hold right now.
     pub fn join_dialog(&self) -> Option<JoinDialog> {
         let signals = &self.inner.signals;
@@ -1943,11 +1932,6 @@ impl ShellModel {
     /// The name in the join dialog. The text input edits it in place.
     pub fn join_name_signal(&self) -> Signal<String> {
         self.inner.signals.dialog_name.clone()
-    }
-
-    /// The member search text. The text input edits it in place.
-    pub fn member_search_signal(&self) -> Signal<String> {
-        self.inner.signals.member_search.clone()
     }
 
     /// Whether the Stream menu is open. lurq closes a popup by writing
@@ -1976,37 +1960,6 @@ impl ShellModel {
             // fields, whichever of the two is written first.
             voice.update(|voice| voice.input_level = level);
         }
-    }
-}
-
-impl ShellModel {
-    /// The picture of the camera preview of the Video and sharing page,
-    /// by itself, or `None` to take it away.
-    ///
-    /// Like a surface of a stream it is not part of the state: its
-    /// pixels change with every frame of the camera, in place. This is
-    /// written when the camera delivers its first picture, when the size
-    /// of its picture changes, and when the preview ends. May be called
-    /// from any thread.
-    pub fn set_camera_preview_surface(&self, picture: Option<ImageData>) {
-        let signal = &self.inner.signals.camera_preview_surface;
-        // Two pictures of the toolkit with the same id are the same one.
-        let id = |picture: &Option<ImageData>| picture.as_ref().map(ImageData::id);
-        if signal.with_untracked(|current| id(current) != id(&picture)) {
-            signal.set(picture);
-        }
-    }
-
-    /// The picture of the camera preview, when there is one. A view that
-    /// reads it is drawn again when the picture comes or leaves.
-    pub fn camera_preview_surface(&self) -> Option<ImageData> {
-        self.inner.signals.camera_preview_surface.get()
-    }
-
-    /// The same, as an owner of the state or a test reads it: nothing
-    /// follows this read.
-    pub fn camera_preview_picture(&self) -> Option<ImageData> {
-        self.inner.signals.camera_preview_surface.get_untracked()
     }
 }
 
@@ -2039,27 +1992,12 @@ impl ShellModel {
         let signals = &self.inner.signals;
         set_if_changed(&signals.recent_emoji, state.recent_emoji.clone());
         // The toolkit's own signals first, each against what `base` held.
-        let name_of = |step: &Option<Onboarding>| match step {
-            Some(Onboarding::Create(create)) => Some(create.name.clone()),
-            _ => None,
-        };
-        let phrase_of = |step: &Option<Onboarding>| match step {
-            Some(Onboarding::Restore(restore)) => Some(restore.phrase.clone()),
-            _ => None,
-        };
-        if let Some(name) = name_of(&state.onboarding) {
-            let kept = name_of(&base.onboarding).as_ref() == Some(&name);
-            set_unless_kept(&signals.onboarding_name, name, kept);
-        }
-        if let Some(phrase) = phrase_of(&state.onboarding) {
-            let kept = phrase_of(&base.onboarding).as_ref() == Some(&phrase);
-            set_unless_kept(&signals.onboarding_phrase, phrase, kept);
-        }
+        signals.follow_first_run(&state.onboarding, base.onboarding.as_ref());
         if let Some(dialog) = &state.join {
             let before = base.join.as_ref();
             set_unless_kept(
                 &signals.dialog_code,
-                dialog.code.clone(),
+                dialog.code.to_string(),
                 before.is_some_and(|before| before.code == dialog.code),
             );
             set_unless_kept(
@@ -2275,21 +2213,27 @@ impl ShellModel {
     }
 }
 
+mod changed;
 mod chat_pictures;
+mod first_run;
 mod history;
 mod holding;
 mod key_fields;
+mod members;
 mod menus;
 mod people;
-mod share_thumbnails;
+mod platform;
+mod secret_on_show;
+mod share_pictures;
 mod stream_surfaces;
 mod updates;
 
+pub(crate) use self::changed::set_if_changed;
 pub use self::chat_pictures::FullPixels;
 pub(crate) use self::holding::{Held, Over, RoomLook, RoomsPlace};
 pub(crate) use self::people::{CardOrigin, CardSide, OwnName};
-pub use self::share_thumbnails::ShareThumbnail;
-pub use self::stream_surfaces::StreamSurface;
+pub use self::platform::Abilities;
+pub use self::{share_pictures::ShareThumbnail, stream_surfaces::StreamSurface};
 
 #[cfg(test)]
 mod apply_over_tests;

@@ -6,11 +6,23 @@ use std::collections::HashMap;
 use super::toast;
 use crate::model::{
     Attachment, Avatar, ChannelId, Chat, ChatDrawer, ChatItem, ChatSearch, Confirm, ConfirmAction,
-    Delivery, FileKind, MentionPicker, MentionQuery, MentionRow, MentionTarget, Message, MessageId,
-    MessageSummary, Pasted, Picture, Prompt, Reaction, ReplyDraft, ReplyReference, ShellState,
-    ToastKind, Transfer, Unseen, Upload, mention_order, name_matches,
+    Delivery, FileKind, FilesComing, MentionPicker, MentionQuery, MentionRow, MentionTarget,
+    Message, MessageId, MessageSummary, Pasted, Picture, Prompt, Reaction, ReplyDraft,
+    ReplyReference, ShellState, ToastKind, Transfer, Unseen, Upload, UserId, mention_order,
+    name_matches,
 };
 use crate::msg;
+
+/// Shows `next`, and gives back the chat that was on show. Files the user chose
+/// stay on their way to the one they were chosen for.
+pub(super) fn turn_to(state: &mut ShellState, mut next: Chat) -> Chat {
+    next.files_coming = match (next.files_coming, state.chat.files_coming) {
+        (_, FilesComing::No) => FilesComing::No,
+        (FilesComing::Here, _) => FilesComing::Here,
+        _ => FilesComing::Elsewhere,
+    };
+    std::mem::replace(&mut state.chat, next)
+}
 
 /// Opens the menu of a message that is in the chat.
 pub(super) fn open_menu(state: &mut ShellState, message: MessageId) {
@@ -82,6 +94,7 @@ pub(super) fn send(state: &mut ShellState, id: MessageId) -> bool {
         })
         .collect();
     let reply_to = state.chat.replying.take().map(|reply| ReplyReference {
+        message: Some(reply.message),
         avatar: state.chat.message(reply.message).map_or_else(
             || Avatar::monogram(&reply.author),
             |entry| entry.avatar.clone(),
@@ -91,6 +104,7 @@ pub(super) fn send(state: &mut ShellState, id: MessageId) -> bool {
     });
     state.chat.items.push(ChatItem::from(Message {
         id,
+        author_id: state.me.user,
         author: state.me.name.clone(),
         avatar: state.me.avatar.clone(),
         time: "now".to_owned(),
@@ -241,9 +255,10 @@ pub(super) fn load_older(state: &mut ShellState) {
         return;
     }
     chat.has_older = false;
-    let older = |id: u64, author: &str, time: &str, text: &str| {
+    let older = |id: u64, (user, author): (u64, &str), time: &str, text: &str| {
         ChatItem::from(Message {
             id: MessageId(id),
+            author_id: UserId(user),
             author: author.to_owned(),
             avatar: Avatar::monogram(author),
             time: time.to_owned(),
@@ -265,11 +280,11 @@ pub(super) fn load_older(state: &mut ShellState) {
             ChatItem::DayDivider(msg::day_yesterday().to_owned()),
             older(
                 OLDER_MESSAGES[0],
-                "Maks",
+                (5, "Maks"),
                 "23:12",
                 "Anyone up for a late round tomorrow?",
             ),
-            older(OLDER_MESSAGES[1], "Sara", "23:15", "After nine, yes."),
+            older(OLDER_MESSAGES[1], (3, "Sara"), "23:15", "After nine, yes."),
         ],
     );
 }

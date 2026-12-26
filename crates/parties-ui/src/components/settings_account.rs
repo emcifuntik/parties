@@ -27,9 +27,7 @@ use super::{
 };
 use crate::{
     commands::Command,
-    model::{
-        IdentityCard, KeyEntry, KeyKind, KeyStorage, Keys, PartyIcon, PartyName, Profile, SelfState,
-    },
+    model::{IdentityCard, KeyEntry, KeyKind, KeyStorage, Keys, PartyName, Profile, SelfState},
     msg,
     theme::{
         Animated, Enter, Exit, Surface, TextRole, Tokens,
@@ -59,15 +57,6 @@ const NAME_LEAST: f32 = 100.0;
 const KEY_ROW: f32 = 60.0;
 /// Height of the notice beside the keys.
 const NOTICE: f32 = 38.0;
-
-const fn party_icon(icon: PartyIcon) -> Icon {
-    match icon {
-        PartyIcon::Moon => Icon::PartyMoon,
-        PartyIcon::Film => Icon::PartyFilm,
-        PartyIcon::Shield => Icon::PartyShield,
-        PartyIcon::Server => Icon::PartyServer,
-    }
-}
 
 /// A plain button inside a card.
 fn button(tokens: &Tokens, label: &str) -> Button {
@@ -220,7 +209,7 @@ fn party_name_row(tokens: &Tokens, model: &ShellModel, profile: &Profile, name: 
                     ..tile
                 }
             )
-            .child(icon(party_icon(name.icon), 14.0, tile_icon)),
+            .child(icon(Icon::of_party(name.icon), 14.0, tile_icon)),
         )
         // The two names share the row: each gives way to the other
         // before it leaves it.

@@ -17,15 +17,17 @@
 //! | [`keystore_file`] | A keystore in a folder, for a trial run only |
 //! | [`services`] | What the shell asks of the system, each behind a small trait; the fakes of the tests |
 //! | [`os`] | Those traits on a real system: Windows today |
-//! | `l10n` | The texts outside of the window: the tray, the notifications, the file dialogs |
+//! | `l10n` | The texts outside of the window: the tray, the file dialogs |
 //! | [`shell`] | The composition: everything started, wired and stopped. What `main` and the wiring test both run |
 //! | [`hotkeys`] | Global shortcuts: matching, capture, defaults, names of keys, the thread that reads the keys |
-//! | [`facts`] | What the shell follows of the engine, and when that is a cue or a notification |
 //! | [`cues`] | The output the interface sounds play on |
 //! | [`policy`] | Close to tray or quit, start hidden, who may register with the system |
 //! | [`instance`] | One client per data directory; a second start hands its link over |
-//! | [`links`] | `parties://` links from outside, checked |
 //! | [`crash_reports`] | Whether and where crashes are reported |
+//!
+//! What a phone's shell needs as well is in `parties-shell`: what the shell
+//! follows of the engine and when that is a cue or a notification, the
+//! links from outside, and the names of files to save.
 //!
 //! # Windows now, macOS next
 //!
@@ -73,13 +75,11 @@ pub mod crash_reports;
 pub mod cues;
 #[cfg(feature = "mcp")]
 pub mod driven;
-pub mod facts;
 pub mod forget;
 pub mod hotkeys;
 pub mod instance;
 pub mod keystore_file;
 mod l10n;
-pub mod links;
 pub mod logging;
 pub mod os;
 pub mod paths;

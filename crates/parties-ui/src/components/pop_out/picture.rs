@@ -8,7 +8,7 @@ use lurq::{
     node::Element,
 };
 
-use super::super::{stream_view::stream_picture, surface::FILL};
+use super::super::{stream_picture::stream_picture, surface::FILL};
 use crate::{model::RoomStream, view_model::ShellModel};
 
 /// The picture of the stream, by itself: it is rendered anew for each new

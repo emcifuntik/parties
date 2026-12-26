@@ -119,7 +119,8 @@ pub(crate) fn still() -> Button {
         .focusable(false)
 }
 
-/// What a control is, where it is something else than a button.
+/// What a control is, where it is something else than a button, and what
+/// something is that is no control and still has a name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Role {
     /// On or off.
@@ -135,6 +136,13 @@ pub(crate) enum Role {
     Choice,
     /// A field that opens a list of choices.
     Field,
+    /// Lies over the window until it is closed.
+    Dialog,
+    Image,
+    /// Says how far something is.
+    Status,
+    /// Says that something went wrong.
+    Alert,
 }
 
 impl Role {
@@ -149,6 +157,10 @@ impl Role {
             Self::MenuItem => "menuitem",
             Self::Choice => "option",
             Self::Field => "combobox",
+            Self::Dialog => "dialog",
+            Self::Image => "img",
+            Self::Status => "status",
+            Self::Alert => "alert",
         }
     }
 }
@@ -462,6 +474,9 @@ macro_rules! has_menu {
 }
 
 has_menu!(Button, Column, Row, Stack);
+
+/// Opacity of a control that has nothing to act on (no room joined).
+pub(crate) const INERT: f32 = 0.4;
 
 /// A control that can do nothing now.
 pub(crate) trait Off {

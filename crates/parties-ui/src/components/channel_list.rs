@@ -26,7 +26,7 @@ use super::{
 };
 use crate::{
     commands::{AdminCommand, Command},
-    model::{AdminChannel, CenterView, PartyHeader, PartyIcon, RoomId, TextChannel},
+    model::{AdminChannel, CenterView, PartyHeader, RoomId, TextChannel},
     msg,
     theme::{Animated, TextRole, Tokens, motion, tokens::RADIUS_CONTROL, typography::text},
     view_model::{RoomsPlace, ShellModel},
@@ -75,7 +75,7 @@ impl Component for ChannelList {
         let party = model.party();
         let own_room = me.room_here().map(|room| room.id);
         // No channel is marked while the middle panel shows the voice room.
-        let selected = (model.center() == CenterView::Chat).then(|| model.selected_channel());
+        let selected = (model.center() != CenterView::Room).then(|| model.selected_channel());
 
         let manage = party.access.manage_channels;
         // The rooms, the channels and what stands beside them are one stop
@@ -191,15 +191,6 @@ impl Component for ChannelList {
     }
 }
 
-const fn party_icon(icon: PartyIcon) -> Icon {
-    match icon {
-        PartyIcon::Moon => Icon::PartyMoon,
-        PartyIcon::Film => Icon::PartyFilm,
-        PartyIcon::Shield => Icon::PartyShield,
-        PartyIcon::Server => Icon::PartyServer,
-    }
-}
-
 fn party_header(
     tokens: &Tokens,
     model: &ShellModel,
@@ -231,7 +222,7 @@ fn party_header(
                 Some(picture) => party_picture(picture, 36.0, tokens.tile_party.radius)
                     .id("party-picture")
                     .into(),
-                None => Element::from(icon(party_icon(party.icon), 18.0, tokens.text)),
+                None => Element::from(icon(Icon::of_party(party.icon), 18.0, tokens.text)),
             }),
         )
         .child(

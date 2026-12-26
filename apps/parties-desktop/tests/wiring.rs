@@ -754,7 +754,7 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
 
     let (seed, entropy) = keystore_secrets(data.path());
     let secrets = Secrets {
-        words,
+        words: words.into_inner(),
         seed,
         entropy,
         code,

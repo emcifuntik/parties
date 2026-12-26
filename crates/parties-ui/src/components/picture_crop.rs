@@ -20,7 +20,7 @@ use super::{
     icon::{Icon, icon},
     icon_button,
     party_settings::{BUTTON, plain_button, primary_button},
-    picture::picture as pictured,
+    picture::picture,
     slider::slider,
     surface::{FILL, surfaced},
 };
@@ -138,7 +138,7 @@ pub(crate) fn content(
 
 /// The picture drawn so that the kept square of `crop` is `square` wide
 /// and starts `origin` right of and below the corner of its parent.
-fn picture(crop: &PictureCrop, square: f32, origin: f32) -> Stack {
+pub(crate) fn cropped(crop: &PictureCrop, square: f32, origin: f32) -> Stack {
     let region = crop.region();
     let scale = square / region.side;
     let (width, height) = (crop.width as f32 * scale, crop.height as f32 * scale);
@@ -151,7 +151,7 @@ fn picture(crop: &PictureCrop, square: f32, origin: f32) -> Stack {
         )
         .pointer_events_none()
         .child(
-            pictured(&crop.source)
+            picture(&crop.source)
                 .downscale_to(DECODE, DECODE)
                 .fit(PictureFit::Fill)
                 .size_px(width, height),
@@ -189,7 +189,7 @@ fn frame(tokens: &Tokens, model: &ShellModel, crop: &PictureCrop, side: f32) -> 
     .on_drag_move(move |event: DragEvent| {
         center.set(picture_now().dragged((event.delta_x, event.delta_y), circle));
     })
-    .child(picture(crop, circle, inset))
+    .child(cropped(crop, circle, inset))
     .child(
         Rect::new(side, side)
             .absolute(0.0, 0.0, side, side)
@@ -203,7 +203,7 @@ fn frame(tokens: &Tokens, model: &ShellModel, crop: &PictureCrop, side: f32) -> 
             .rounded(circle / 2.0)
             .clip()
             .pointer_events_none()
-            .child(picture(crop, circle, 0.0).id("crop-picture")),
+            .child(cropped(crop, circle, 0.0).id("crop-picture")),
     )
     .child(
         Rect::new(circle, circle)
@@ -307,7 +307,7 @@ fn previews(tokens: &Tokens, crop: &PictureCrop) -> Row {
                 .rounded(size / 2.0)
                 .background(tokens.crop_backdrop)
                 .clip()
-                .child(picture(crop, size, 0.0)),
+                .child(cropped(crop, size, 0.0)),
         );
     }
     let side = PictureCrop::SAVED_SIDE;

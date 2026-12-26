@@ -25,7 +25,6 @@ use parties_proto::bytes::Bytes;
 use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinHandle;
 
-use super::super::FileRequest;
 use super::super::effect::{Attached, ChatCall, ChatDone, ChatKey, NotAttached};
 use super::super::limits::{MAX_PATH_LOOKUPS, MAX_PICTURES_PASTING, MAX_UPLOAD_PICTURES};
 use super::super::preview;
@@ -34,6 +33,7 @@ use super::super::view::AttachingRows;
 use super::previews::upload_picture;
 use super::{Shared, lock};
 use crate::model::{FileKind, PastedPicture};
+use crate::view_model::ShellModel;
 
 mod device_path;
 mod files;
@@ -135,17 +135,18 @@ fn became(number: u64, uploads: Vec<u64>, refused: Vec<NotAttached>) -> ChatDone
 
 impl Shared {
     /// Runs a call of the chat that attaches something, or asks the shell
-    /// for files to attach. `None` when the shell gave no way to ask.
+    /// for files to attach, which says by itself what was chosen.
     pub(super) async fn attach(
         self: &Arc<Self>,
+        model: &ShellModel,
         session: &SessionHandle,
         chat: ChatKey,
         call: ChatCall,
     ) -> Option<ChatDone> {
         match call {
-            ChatCall::Attach => {
-                let files = self.ask_files(FileRequest::Attach).await;
-                files.map(ChatDone::Chosen)
+            ChatCall::Attach { room } => {
+                self.choose_for_message(model, chat, room).await;
+                None
             }
             ChatCall::AttachFiles {
                 number,

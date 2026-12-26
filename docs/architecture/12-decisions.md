@@ -1006,8 +1006,46 @@ could fail alone. The first release, `2.0.0-beta.1`, is from before: the client 
 
 **State:** the packages and the image of the server were built and tried on GitHub on 2026-12-23. A release of both
 together has not run yet.
+
 **Costs:** a release takes the machines of the server too, and waits for the slowest of all. A mistake in either is
 corrected with a new version of both.
+
+### D-43 — The phone has four tabs
+**Decided by the owner (2026-12-23):** the phone client is arranged as tabs at the bottom: Parties, Room, Chat, You.
+They chose it from three drawn directions; the others were one party with voice as a sheet over it, and room and chat
+on one screen. The screens are drawn in Mazok, in `design/parties-phone.mazok`.
+
+**Proposed with it, and not put to the owner one by one:**
+
+- The layout is one for iPhone and Android, and knows of neither.
+- While you are in a voice room, a strip above the tabs shows it on every page, with the microphone and the way out.
+  On the page of the room its place is taken by the four controls.
+- A stream fills the phone when it is turned sideways.
+
+The other questions of [18](18-ios-client.md) section 6 are open.
+
+### D-45 — An Android client
+**Decided by the owner (2026-12-23):** there will be a client for Android, beside the ones for iOS and Linux. This changes the
+non-goals of [02](02-target-architecture.md) section 1.
+
+**Decided by the owner (2026-12-23):** the window stays lurq's, and the support of Android that it lacks goes to lurq as pull requests.
+
+**Decided by the owner (2026-12-23):** until lurq has that support, the Android client is built on our fork of lurq, pinned to a
+commit. The other clients stay on the lurq of crates.io, so `apps/parties-android` is a workspace of its own.
+lurq 0.88.0 (2026-12-25) has all of it, and the client is built on that; the fork is not used any more.
+
+**Proposed, and not agreed yet:** voice, chat and watching streams in version one; Android 10 and later; an APK in the release before
+Google Play. Steps, reasons and questions are in [20](20-android-client.md).
+
+**State:** the engine builds for Android, and the window runs in an emulator on a patched lurq and winit
+([spike 003](../spikes/003-lurq-on-android.md)). It takes text from a software keyboard there; no phone was tried.
+`apps/parties-android` puts the engine, the keystore and the window together: in the emulator it joins a party and chats
+([spike 010](../spikes/010-android-connection.md)). It has the phone layout of D-43, some pages of which are still empty
+([spike 014](../spikes/014-android-phone-layout.md)). Voice works there both ways
+([spike 011](../spikes/011-android-voice.md)); the echo and headsets need a phone. A call goes on in the background there
+([spike 012](../spikes/012-android-voice-in-the-background.md)). Streams are watched there through MediaCodec
+([spike 015](../spikes/015-android-hardware-decoding.md)); speed and heat need a phone.
+**Costs:** lurq did not support Android, so its shell there was ours to write; lurq has taken it, as experimental.
 
 ### D-46 — One font in every client, built in
 **Decided by the owner (2026-12-23):** Inter for titles and text in all clients, built into the program. Asked about
@@ -1136,7 +1174,7 @@ none included; passkeys through Apple later.
 | Q2 | How many people will work on this, and with how much Rust experience? | Turns phase sizes into dates and decides which phases run in parallel |
 | Q3 | Answered 2026-11-10: the UI is built with lurq (D-04). Texture import on Metal and an iOS shell are in lurq 0.85. Open in its place: who adds accessibility to lurq, and when? | These sit on the critical path of video, iOS and a public launch |
 | Q4 | Are optional project-run services acceptable (push relay, server directory, join-link landing page)? | Without a relay there is no mobile push |
-| Q5 | Are Android, a Linux desktop client and a web client on the roadmap? | They change how much weight portability gets in D-04 and in the capture and audio abstractions |
+| Q5 | Are Android, a Linux desktop client and a web client on the roadmap? Answered for Android 2026-12-23: yes (D-45) | They change how much weight portability gets in D-04 and in the capture and audio abstractions |
 | Q6 | Is end-to-end media encryption required at launch? | D-11; a large scope change |
 | Q7 | Should the launch client stay connected to several servers at once? | D-14; affects the main navigation design |
 | Q8 | Should the interim hardening of the 1.4 server be done now? | Answered 2026-11-10: yes for the two critical findings (F1, F2), done as protocol 1.5. The rest of [04](04-connection-security.md) section 13 is still open |

@@ -26,8 +26,11 @@ mod layer;
 mod list;
 mod me;
 mod member_actions;
+mod members;
+mod mentions;
 mod moves;
 mod music;
+mod names;
 mod notice;
 mod onboarding;
 mod party_admin;
@@ -42,6 +45,7 @@ mod pop_out;
 mod profile_card;
 mod prompt;
 mod room;
+mod secret;
 mod settings;
 mod share;
 mod streams;
@@ -53,9 +57,8 @@ pub use self::{
     account::{KeyEntry, KeyKind, Keys, PartyName, Profile},
     camera::{CameraChoice, CameraMenu},
     chat::{
-        Attachment, Chat, ChatItem, Delivery, MentionPicker, MentionQuery, MentionRow,
-        MentionTarget, Message, Reaction, ReplyDraft, ReplyReference, SystemLine, SystemPart,
-        Transfer, Upload, mention_order, name_matches,
+        Attachment, Chat, ChatItem, Delivery, FilesComing, Message, Reaction, ReplyDraft,
+        ReplyReference, SystemLine, SystemPart, Transfer, Upload,
     },
     chat_drawer::{ChatDrawer, ChatSearch, MessageSummary},
     chat_end::{ChatEnd, Unseen},
@@ -85,10 +88,13 @@ pub use self::{
     key_steps::{KeyReplug, KeyStep, PinAsked, SHOWN_ATTEMPTS, SHOWN_KEYS},
     layer::{Dialog, Layer, Popup, WayOut, shown_once},
     list::{ListField, ListOption, OpenList},
-    me::{RoomRef, SelfState},
+    me::{GoingInto, RoomRef, SelfState, VoiceBlockMenu},
     member_actions::MemberActions,
+    members::FoundGroup,
+    mentions::{MentionPicker, MentionQuery, MentionRow, MentionTarget},
     moves::{MemberMoves, Movable, MoveRefusal, MoveUnderWay, why_not_here},
     music::{MusicChoice, MusicHeard, MusicMenu},
+    names::{mention_order, name_matches},
     notice::{MAX_TOASTS, Reconnecting, Toast, ToastKind},
     onboarding::{
         BackupPhrase, CheckedPhrase, CreateIdentity, KeyHome, Onboarding, PHRASE_WORDS,
@@ -106,12 +112,13 @@ pub use self::{
     picker::{PickMark, PickPurpose, PickRow, Picker},
     picture::{Avatar, Picture},
     picture_crop::{CropRegion, PictureCrop},
-    picture_viewer::{FullPicture, PictureStep, PictureViewer},
+    picture_viewer::{FullPicture, PicturePage, PictureStep, PictureViewer},
     pop_out::{Edge, PopOutPlace, Proportions},
     profile_card::ProfileCard,
     prompt::{
         Confirm, ConfirmAction, CreateChannel, JoinQr, Nickname, NicknameOf, Prompt, RenameChannel,
     },
+    secret::{Secret, SecretOnShow},
     settings::{
         AppSettings, AppSwitch, CodecChoice, InputMode, SettingsGroup, SettingsPage,
         StorageSettings, VideoSettings, VoiceSettings,
@@ -348,6 +355,10 @@ pub enum CenterView {
     Chat,
     /// The voice room the user is in.
     Room,
+    /// Neither: only lists of the party are on show. A phone says so while
+    /// no page of a channel is in front, so that what arrives there is not
+    /// taken for read. The desktop has the chat beside its lists.
+    Lists,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -517,6 +528,9 @@ pub enum Presence {
 }
 
 impl Presence {
+    /// Those a user chooses from; offline is who is not there.
+    pub const CHOICES: [Self; 3] = [Self::Online, Self::Idle, Self::DoNotDisturb];
+
     /// A short name for element ids.
     pub const fn slug(self) -> &'static str {
         match self {
@@ -536,11 +550,4 @@ impl Presence {
             Self::Offline => msg::presence_offline(),
         }
     }
-}
-
-/// The menus that open upwards from the voice block.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VoiceBlockMenu {
-    Stream,
-    Presence,
 }

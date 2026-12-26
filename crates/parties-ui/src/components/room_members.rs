@@ -43,18 +43,14 @@ const MARK: f32 = 14.0;
 
 /// What a member does in the room, as a mark with its name.
 fn activity_mark(tokens: &Tokens, activity: RoomActivity) -> Option<Row> {
-    let (glyph, color, name) = match activity {
+    let (color, name) = match activity {
         RoomActivity::Listening => return None,
-        RoomActivity::Speaking => (Icon::Speaking, tokens.accent, msg::room_speaking()),
-        RoomActivity::SharingScreen => (
-            Icon::Sharing,
-            tokens.text_secondary,
-            msg::room_sharing_screen(),
-        ),
-        RoomActivity::Muted => (Icon::MicOff, tokens.text_muted, msg::room_muted()),
-        RoomActivity::Deafened => (Icon::SpeakerOff, tokens.text_muted, msg::room_deafened()),
+        RoomActivity::Speaking => (tokens.accent, msg::room_speaking()),
+        RoomActivity::SharingScreen => (tokens.text_secondary, msg::room_sharing_screen()),
+        RoomActivity::Muted => (tokens.text_muted, msg::room_muted()),
+        RoomActivity::Deafened => (tokens.text_muted, msg::room_deafened()),
     };
-    Some(mark(glyph, color, name))
+    Icon::of_activity(activity).map(|glyph| mark(glyph, color, name))
 }
 
 /// A mark at the end of a row, called `name` for whoever does not see it.

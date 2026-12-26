@@ -64,6 +64,10 @@
 //! is asked for, and the decoder is made anew at it, for memory or for the
 //! card that draws then. The old one goes on until the keyframe comes.
 //!
+//! A decoder may find too that it cannot leave its pictures there
+//! ([`DecodeRecovery::RecreateInMemory`]). No failure of its backend: the
+//! same one is made again, without a card for the rest of the stream.
+//!
 //! A backend that fails for a stream is not made again for it: one that
 //! could not be made while a later one could, and one whose decoders
 //! failed [`DECODE_FAILURES_BEFORE_FALLBACK`] times in a row before a
@@ -100,6 +104,7 @@
 
 pub mod decode_backlog;
 pub mod decode_gate;
+mod drawing_card;
 pub mod sound_sync;
 
 use std::collections::VecDeque;
@@ -109,7 +114,7 @@ use std::thread::JoinHandle;
 
 use bytes::Bytes;
 use parties_encdec::{
-    Backend, BackendKind, Codec, DecodeRecovery, DecoderConfig, DecoderInfo, DrawingCard,
+    Backend, BackendKind, Codec, DecodeError, DecodeRecovery, DecoderConfig, DecoderInfo,
     EncodedFrame, HardwareDecode, SelectionError, VideoDecoder,
 };
 use parties_media::{
@@ -139,6 +144,7 @@ use decode_backlog::{
     trim_to_latest_keyframe,
 };
 use decode_gate::{VideoDecodeDecision, VideoDecodeGate};
+pub use drawing_card::DrawingCardSource;
 use sound_sync::{Placed, SoundClock, SoundSync};
 
 /// How many decode errors in a row, with no picture in between, make a
@@ -147,30 +153,6 @@ use sound_sync::{Placed, SoundClock, SoundSync};
 /// row from keyframes is a decoder that cannot do the stream (no session
 /// left on the device, a format the driver refuses).
 pub const DECODE_FAILURES_BEFORE_FALLBACK: u32 = 3;
-
-/// Says which graphics card draws the pictures, when it is asked: a window
-/// knows its card once it has drawn, and may get another one. `None` while
-/// nothing draws from a card.
-#[derive(Clone)]
-pub struct DrawingCardSource(Arc<dyn Fn() -> Option<DrawingCard> + Send + Sync>);
-
-impl DrawingCardSource {
-    /// A source that asks `card`, on the decode thread of each stream.
-    #[must_use]
-    pub fn new(card: impl Fn() -> Option<DrawingCard> + Send + Sync + 'static) -> Self {
-        Self(Arc::new(card))
-    }
-
-    fn card(&self) -> Option<DrawingCard> {
-        (self.0)()
-    }
-}
-
-impl core::fmt::Debug for DrawingCardSource {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str("DrawingCardSource(..)")
-    }
-}
 
 /// How a receive pipeline starts.
 #[derive(Clone, Debug)]
@@ -958,7 +940,7 @@ struct DecodeCore {
     track: TrackId,
     codecs: Codecs,
     /// Asked for every decoder; `None` too once what draws asked for
-    /// pictures in memory.
+    /// pictures in memory, or a decoder could not leave them on the card.
     card: Option<DrawingCardSource>,
     /// What draws asked for a new decoder: it is made at the next keyframe.
     anew: bool,
@@ -1135,8 +1117,12 @@ impl DecodeCore {
             }
             // Only the last frame of the batch can reach the screen.
             let show = batch.is_empty();
-            if let Err(lost) = self.decode_one(shared, work, show) {
-                if !lost {
+            if let Err(error) = self.decode_one(shared, work, show) {
+                let recovery = error.recovery();
+                let lost = recovery == DecodeRecovery::RecreateWithoutHardware;
+                if recovery == DecodeRecovery::RecreateInMemory && self.card.take().is_some() {
+                    tracing::warn!(track = self.track.0, %error, "decoded into memory from now on");
+                } else if !lost {
                     self.note_failure();
                 }
                 self.recover_at_keyframe(shared, ReceiveDrop::DecodeFailed, lost);
@@ -1278,16 +1264,16 @@ impl DecodeCore {
         }
     }
 
-    /// Decodes one frame and hands out its picture when `show`. `Err(lost)`
-    /// on a decode error, `lost` when the device is gone.
+    /// Decodes one frame and hands out its picture when `show`.
     fn decode_one(
         &mut self,
         shared: &ReceiveShared,
         mut work: DecodeWork,
         show: bool,
-    ) -> Result<(), bool> {
+    ) -> Result<(), DecodeError> {
+        // `ensure_decoder` made it for this very frame.
         let Some(active) = &mut self.decoder else {
-            return Err(false);
+            return Ok(());
         };
         let payload = core::mem::take(&mut work.payload);
         let pointer = payload.as_ptr();
@@ -1345,7 +1331,7 @@ impl DecodeCore {
                 }
                 Ok(())
             }
-            Err(error) => Err(error.recovery() == DecodeRecovery::RecreateWithoutHardware),
+            Err(error) => Err(error),
         }
     }
 

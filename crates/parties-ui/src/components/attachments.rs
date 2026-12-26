@@ -20,6 +20,7 @@ use super::{
     file_name::file_name,
     icon::{Icon, icon},
     icon_button,
+    message_facts::{Saving, file_detail, file_icon},
     picture::picture as pictured,
     picture_caption::{PictureCaption, picture_caption},
     surface::{FILL, surfaced},
@@ -72,19 +73,6 @@ pub(crate) fn attached(
             (*kind, *can_show),
             (can_show.then(&mut *next), next()),
         )),
-    }
-}
-
-/// What stands beside the name of a file: its size, and what became of
-/// saving it to this device.
-pub(crate) fn file_detail(size: &str, download: Transfer) -> String {
-    match download {
-        Transfer::Idle => size.to_owned(),
-        Transfer::Running(percent) => {
-            format!("{size} \u{b7} {}", msg::common_percent(percent))
-        }
-        Transfer::Done => format!("{size} \u{b7} {}", msg::chat_file_here()),
-        Transfer::Failed => format!("{size} \u{b7} {}", msg::chat_file_not_saved()),
     }
 }
 
@@ -159,21 +147,6 @@ fn picture_attachment(
         }))
 }
 
-/// The sign of a file, by what the file is. The message list and the
-/// composer draw the same sign for the same file: what a file is, is said
-/// in one place ([`FileKind::of`]), and which sign that gets, here.
-pub(crate) const fn file_icon(kind: FileKind) -> Icon {
-    match kind {
-        FileKind::Image => Icon::Image,
-        FileKind::Audio => Icon::FileAudio,
-        FileKind::Video => Icon::FileVideo,
-        FileKind::Code => Icon::FileCode,
-        FileKind::Archive => Icon::FileArchive,
-        FileKind::Text => Icon::FileText,
-        FileKind::Other => Icon::File,
-    }
-}
-
 /// A file of a message: what it is, and the button that saves it to this
 /// device, which shows how far that got. An image that is not shown by
 /// itself (`can_show`) has "Show image" beside its size: a press fetches
@@ -200,36 +173,26 @@ fn file_card(
         .id(format!("attachment-{id}-download"))
         .cell(save.0, save.1)
     };
-    let action: Element = match download {
-        Transfer::Idle => button(Icon::Download, tokens.text_secondary)
-            .on_click(model.command(Command::DownloadAttachment(id)))
-            .named(&msg::control_download(name)),
-        // A press stops it.
-        Transfer::Running(_) => button(Icon::Close, tokens.text_secondary)
-            .class("running")
-            .on_click(model.command(Command::CancelDownload(id)))
-            .named(&msg::control_stop_download(name)),
+    let saving = Saving::of(id, (name, size), download);
+    let button = match download {
+        Transfer::Idle => button(Icon::Download, tokens.text_secondary),
+        Transfer::Running(_) => button(Icon::Close, tokens.text_secondary).class("running"),
         // Only a sign that it is here; the line says so too.
-        Transfer::Done => button(Icon::Check, tokens.accent)
-            .class("done")
-            .focusable(false)
-            .cursor(CursorIcon::Default)
-            .into(),
-        Transfer::Failed => button(Icon::Retry, tokens.danger_icon)
-            .class("failed")
-            .on_click(model.command(Command::DownloadAttachment(id)))
-            .named(&msg::control_download(name)),
+        Transfer::Done => button(Icon::Check, tokens.accent).class("done"),
+        Transfer::Failed => button(Icon::Retry, tokens.danger_icon).class("failed"),
+    };
+    let action: Element = match saving.press {
+        Some(command) => button
+            .on_click(model.command(command))
+            .named(&saving.called),
+        None => button.focusable(false).cursor(CursorIcon::Default).into(),
     };
     let mut about = Row::new()
         .spacing(8.0)
         .align_items(Alignment::Center)
         .child(
-            text(
-                TextRole::Caption,
-                tokens.text_muted,
-                &file_detail(size, download),
-            )
-            .id(format!("attachment-{id}-detail")),
+            text(TextRole::Caption, tokens.text_muted, &saving.detail)
+                .id(format!("attachment-{id}-detail")),
         );
     if let Some((row, column)) = show.filter(|_| can_show) {
         about = about.child(
@@ -280,24 +243,4 @@ fn file_card(
             .child(about),
     )
     .child(action)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_file_gets_the_sign_of_what_it_is() {
-        // The chip of the composer and the card of a message both ask
-        // here: an image has the picture sign, never the one of code.
-        for name in ["shot.png", "photo.jpg", "dance.gif", "sticker.webp"] {
-            assert_eq!(file_icon(FileKind::of(name, "")), Icon::Image, "{name}");
-        }
-        assert_eq!(file_icon(FileKind::of("main.rs", "")), Icon::FileCode);
-        assert_eq!(file_icon(FileKind::of("pack.zip", "")), Icon::FileArchive);
-        assert_eq!(file_icon(FileKind::of("notes.txt", "")), Icon::FileText);
-        assert_eq!(file_icon(FileKind::of("voice.opus", "")), Icon::FileAudio);
-        assert_eq!(file_icon(FileKind::of("clip.mp4", "")), Icon::FileVideo);
-        assert_eq!(file_icon(FileKind::of("notes.bin", "")), Icon::File);
-    }
 }

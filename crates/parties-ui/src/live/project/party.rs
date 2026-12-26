@@ -10,9 +10,9 @@ use super::super::view::ViewState;
 use super::{capacity, locked, online_count, video};
 use crate::model::{
     Access, AdminChannel, Avatar, CameraMenu, ChannelId, Member, MemberActions, MemberGroup,
-    MemberKey, MemberList, MusicHeard, MusicMenu, PartyHeader, PartyIcon, PartySettingsPage,
-    Presence, ProfileCard, RoleId, RoomActivity, RoomId, RoomMember, RoomRef, SelfState,
-    SharePicker, StreamSource, StreamView, TextChannel, UserId, VoiceRoom,
+    MemberKey, MemberList, MusicHeard, MusicMenu, PartyHeader, PartyIcon, PartyId,
+    PartySettingsPage, Presence, ProfileCard, RoleId, RoomActivity, RoomId, RoomMember, RoomRef,
+    SelfState, SharePicker, StreamSource, StreamView, TextChannel, UserId, VoiceRoom,
 };
 use crate::msg;
 
@@ -400,9 +400,10 @@ impl<'a> PartyView<'a> {
             presence: self.presence_of(own),
             room: self.own_room().map(|room| RoomRef {
                 unheard: data.voice.unheard,
-                ..RoomRef::new(RoomId(room.id), room.name.clone())
+                ..RoomRef::here(RoomId(room.id), &room.name, PartyId(self.party))
             }),
-            joining: self.sources.on_the_way.is_some(),
+            // It is no word of one party ([`going`](super::going)).
+            going_into: None,
             latency_ms: data.latency_ms(),
             muted: data.voice.muted,
             deafened: data.voice.deafened,
