@@ -5,6 +5,8 @@
 - No call is left that writes to the log what is typed (host/app/proguard-rules.pro).
 - What the library and the C++ in it call in Java by its name still has that name. The names are read from the sources,
   so one that is new there and missing in the rules is found here, and not on a phone.
+- The licences of other people's work and our own are in it, as text and for the page of the client
+  (host/app/licences.gradle).
 
 It needs ANDROID_HOME, cargo, and the crates of Cargo.lock on this computer, which a build leaves there.
 """
@@ -43,6 +45,8 @@ LOOKED_INTO = {
 KINDS_OF_INSETS = "Landroidx/core/view/WindowInsetsCompat$Type;"
 # For Java of the keystore's crate, which we do not take: it finds the application by itself.
 NOT_USED = "Lio/crates/keyring/"
+# One of each kind that is packed: a crate, a work inside of one, a Java library, and the C++ library of the NDK.
+MUST_BE_NAMED = ("lurq", "Opus", "androidx.games:games-activity", "Android NDK: libc++")
 # Android's own, which GameActivity inherits.
 OF_THE_SYSTEM = {"finish", "getAssets"}
 
@@ -121,12 +125,37 @@ def looked_up_by_the_activity():
     return {entry for entry in named if entry[1] not in OF_THE_SYSTEM}
 
 
+def wrong_licences(assets):
+    """What is wrong with the files about licences, a line for each. `assets`: the files by name, as bytes."""
+    expected = ("LICENSE.txt", "THIRD-PARTY-NOTICES.txt", "licences.json")
+    missing = [name for name in expected if not assets.get(name)]
+    if missing:
+        yield from (f"it has no assets/{name}" for name in missing)
+        return
+    own, notices, page = (assets[name].decode("utf-8") for name in expected)
+    if own.split() != (ROOT / "LICENSE").read_text(encoding="utf-8").split():
+        yield "assets/LICENSE.txt is not our licence"
+    try:
+        named = [part["name"] for part in json.loads(page)["parts"]]
+    except (ValueError, KeyError, TypeError) as error:
+        yield f"assets/licences.json cannot be read: {error!r}"
+        named = None
+    for name in MUST_BE_NAMED:
+        if f"\n{name}" not in notices:
+            yield f"assets/THIRD-PARTY-NOTICES.txt does not name {name}"
+        if named is not None and not any(one.startswith(name) for one in named):
+            yield f"assets/licences.json does not name {name}"
+
+
 def wrong_in(path):
     """What is wrong with a package, a line for each."""
     named = called_by_our_library() | looked_up_by_the_activity()
     with zipfile.ZipFile(path) as apk:
         libraries = {name: apk.read(name) for name in apk.namelist() if LIBRARY.fullmatch(name)}
         code = code_of(apk)
+        folder = "assets/"
+        assets = {name.removeprefix(folder): apk.read(name) for name in apk.namelist() if name.startswith(folder)}
+    yield from wrong_licences(assets)
     if not libraries:
         yield "it has no library of ours"
     for name, library in libraries.items():

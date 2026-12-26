@@ -123,6 +123,14 @@ fn every_command_is_read() {
         })
     );
     assert_eq!(
+        read(&["licences", "android", "--out", "dist"]),
+        Ok(Command::Licences {
+            product: Product::Android,
+            target: None,
+            out: "dist".into(),
+        })
+    );
+    assert_eq!(
         read(&["licences", "client", "--target", "a-b-c", "--out", "dist"]),
         Ok(Command::Licences {
             product: Product::Client,

@@ -492,14 +492,15 @@ by version as in the other workflows, not pinned by commit as section 4 asks.
 ### 5.4 Licence notices and bills of materials
 
 ```sh
-cargo run -p parties-release -- licences <client|server> --out <folder> [--target <triple>]
+cargo run -p parties-release -- licences <client|server|android> --out <folder> [--target <triple>]
 ```
 
 writes `THIRD-PARTY-NOTICES.txt` for the package and
 `<program>-<version>-<target>.cdx.json` for each program in it, a software
 bill of materials in the form of CycloneDX 1.6. The command `windows` does it
 by itself, before it builds; the workflow and the `Dockerfile` of the server
-call it. It needs cargo, the sources cargo has, and nothing else.
+call it. It needs cargo, the sources cargo has, and nothing else; for Android
+also the NDK and what Gradle wrote.
 
 | Question | Answer |
 |---|---|
@@ -512,9 +513,22 @@ call it. It needs cargo, the sources cargo has, and nothing else.
 | The standard library of Rust | From the statement that comes with the toolchain (`COPYRIGHT-library.html`), which covers it on every system |
 | The same twice | No time, no serial number, everything sorted: the same lockfile and toolchain give the same bytes |
 
+**The package for Android** has more in it than crates (since 2026-12-26):
+
+| Question | Answer |
+|---|---|
+| Its crates | From the workspace `apps/parties-android` and its own lock file. Our own crates are the ones below `crates/` and `apps/`; any other folder of the repository is a corrected copy and must have its text |
+| Its Java libraries | The task `:app:javaLibraries` of Gradle (`host/app/licences.gradle`) writes what Gradle itself resolved for the release, with the licence of each POM or of its parent, and every licence file inside the archive. A table kept by hand would have to be compared with that on every build all the same. A library whose POM names no licence, or one that is not in `licences/java.rs`, fails with its name. The POMs come from the network once, as the libraries do |
+| What is inside of them | The table `READ` in `licences/java.rs`: what somebody read in the repository of a library and no archive says. For Kotlin's standard library three works its code was made from (GWT, Guava, Boost), and the notices of Kotlin and of its coroutines. Each entry names the version it was read in, and fails with any other, so a newer Kotlin makes somebody look again |
+| What is of the NDK | libc++, libc++abi, libunwind and compiler-rt, and the start-up code and headers of the C library: the `NOTICE` of the compiler and the one of its sysroot, both whole. Neither says which of its texts belongs to which file. The second is mostly about the C library that is on the phone and not in the package: 472 KB, a third of the notices |
+| Who makes them | The release build itself: Gradle calls the command and puts `THIRD-PARTY-NOTICES.txt`, `licences.json` and our `LICENSE.txt` into the assets. Without them there is no release package; a debug package has none. The bill of materials stays in `app/build/licences` |
+| `licences.json` | For a page of the client, in the products for phones alone: `own` (our licence), `parts` (`name`, `version`, `part_of`, `licence`, `authors`, `source`, `texts`) and `texts`, each once. The numbers in `texts` of a part are places in that list, from 0; in the text file they begin with 1. The rest is the same, from the same data |
+
 The tests of `parties-release` make the files of every package and check
 them, the structure of the bills of materials included, so a change of the
-dependencies that lacks a text fails there and not in a release.
+dependencies that lacks a text fails there and not in a release. For Android they
+check the crates like that, with a Java library and an NDK that are made up: the
+computers they run on have neither.
 
 ### 5.5 What Windows shows about an executable
 

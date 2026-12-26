@@ -321,7 +321,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, CliErr
             let (target, out) = (given.text("--target")?, given.needed("--out")?);
             let name = given.only("product")?;
             let Some(product) = name.to_str().and_then(Product::from_name) else {
-                return wrong("the product is client or server");
+                return wrong("the product is client, server or android");
             };
             Command::Licences {
                 product,

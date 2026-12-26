@@ -207,7 +207,8 @@ jobs:
         id: library
         run: pwsh apps/parties-android/build.ps1 2>&1 | tee -a "$RUNNER_TEMP/android.log"
       # Gradle by the version in the repository: the wrapper fetches it and
-      # compares its digest.
+      # compares its digest. It has parties-release make the licences first
+      # (host/app/licences.gradle).
       - name: Package
         id: package
         if: ${{ !cancelled() && steps.library.outcome == 'success' }}

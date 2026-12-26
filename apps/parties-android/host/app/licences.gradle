@@ -1,0 +1,105 @@
+// What a release package says of other people's work: the licences go into its assets, and it is not made without them
+// (docs/architecture/11-quality-and-release.md, section 5.4). A debug build has none.
+import groovy.json.JsonOutput
+import groovy.xml.XmlSlurper
+import java.util.zip.ZipInputStream
+import javax.inject.Inject
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.process.ExecOperations
+
+// The licence files in an archive, and in the archive of classes that an AAR has inside.
+List<String> licenceFiles(InputStream archive) {
+  def found = []
+  def zip = new ZipInputStream(archive)
+  for (def entry = zip.nextEntry; entry != null; entry = zip.nextEntry) {
+    def name = entry.name.tokenize('/').last()
+    if (name.endsWith('.jar')) {
+      found.addAll(licenceFiles(zip))
+    } else if (name =~ /(?i)licen[cs]e|notice|copying|copyright/ && !(name =~ /\.(class|xml)$/) && !entry.directory) {
+      found.add(new String(zip.readAllBytes(), 'UTF-8'))
+    }
+  }
+  return found
+}
+
+// The POM of a library, or the first of its parents that names a licence.
+def pomWithLicence(String library) {
+  def pom = configurations.detachedConfiguration(dependencies.create("$library@pom"))
+  def read = new XmlSlurper().parse(pom.singleFile)
+  def parent = read.parent
+  def inParent = read.licenses.license.isEmpty() && !parent.isEmpty()
+  return inParent ? pomWithLicence("${parent.groupId}:${parent.artifactId}:${parent.version}") : read
+}
+
+// What Gradle packs of other people's Java, for apps/parties-release/src/licences/java.rs. From its own resolution: a
+// list kept by hand would not know what a new version of a library brings along.
+tasks.register('javaLibraries') {
+  def list = layout.buildDirectory.file('java-libraries.json')
+  outputs.file(list)
+  outputs.upToDateWhen { false }
+  doLast {
+    def classpath = configurations.releaseRuntimeClasspath.incoming
+    def archives = classpath.artifacts.artifacts.groupBy { it.id.componentIdentifier }
+    def libraries = classpath.resolutionResult.allComponents*.id.findAll { it instanceof ModuleComponentIdentifier }
+    list.get().asFile.text = JsonOutput.prettyPrint(JsonOutput.toJson(libraries.collect { id ->
+      def pom = pomWithLicence("${id.group}:${id.module}:${id.version}")
+      [
+        group: id.group,
+        name: id.module,
+        version: id.version,
+        url: pom.url.text().trim() ?: null,
+        authors: pom.developers.developer.name.collect { it.text().trim() },
+        licences: pom.licenses.license.collect { [name: it.name.text().trim(), url: it.url.text().trim()] },
+        // A platform has no archive.
+        texts: archives.getOrDefault(id, []).collectMany { it.file.withInputStream { licenceFiles(it) } }
+      ]
+    }))
+  }
+}
+
+// Has parties-release write the licences, and puts what the application shows of them where the package takes it.
+abstract class Licences extends DefaultTask {
+  @Inject abstract ExecOperations getPrograms()
+  @OutputDirectory abstract DirectoryProperty getAssets()
+  @Internal abstract DirectoryProperty getWritten()
+  @Internal abstract DirectoryProperty getRepository()
+  @Internal abstract DirectoryProperty getLibraries()
+
+  @TaskAction
+  void write() {
+    // Either processor has the same crates, so a package for both has the notices of one.
+    def abi = new File(libraries.get().asFile, 'arm64-v8a').directory ? 'aarch64' : 'x86_64'
+    def said = new ByteArrayOutputStream()
+    def done = programs.exec {
+      workingDir = repository.get().asFile
+      commandLine 'cargo', 'run', '--locked', '-p', 'parties-release', '--', 'licences', 'android',
+        '--target', "$abi-linux-android", '--out', written.get().asFile.path
+      standardOutput = said
+      errorOutput = said
+      ignoreExitValue = true
+    }
+    if (done.exitValue != 0) {
+      throw new GradleException("The licences of the package were not made:\n$said")
+    }
+    def out = assets.get().asFile
+    ['THIRD-PARTY-NOTICES.txt', 'licences.json'].each {
+      new File(out, it).bytes = new File(written.get().asFile, it).bytes
+    }
+    new File(out, 'LICENSE.txt').bytes = new File(repository.get().asFile, 'LICENSE').bytes
+  }
+}
+
+def licences = tasks.register('licences', Licences) {
+  dependsOn 'javaLibraries'
+  // The crates, the toolchain and the NDK are no inputs that Gradle could compare.
+  outputs.upToDateWhen { false }
+  repository = layout.projectDirectory.dir('../../../..')
+  libraries = layout.projectDirectory.dir('src/main/jniLibs')
+  written = layout.buildDirectory.dir('licences')
+}
+
+androidComponents {
+  onVariants(selector().withBuildType('release')) {
+    it.sources.assets.addGeneratedSourceDirectory(licences) { it.assets }
+  }
+}

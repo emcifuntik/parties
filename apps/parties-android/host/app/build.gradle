@@ -1,5 +1,7 @@
 plugins { id 'com.android.application' }
 
+apply from: 'licences.gradle'
+
 android {
   namespace 'app.parties.client'
   compileSdk 36

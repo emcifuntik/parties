@@ -95,7 +95,7 @@ apps/parties-android/
   src/        the library: `android_main`, the bridges to Java, the files of the phone
   host/       the Gradle project: manifest, activity, `CallAudio.java`, `CallService.java`, `Clipboard.java`,
               `Files.java`, `Notices.java`, `Permissions.java`, `VideoDecoders.java`, `Zone.java`; what R8 keeps and takes out
-              (`app/proguard-rules.pro`); Gradle itself by its version (`gradlew`)
+              (`app/proguard-rules.pro`); the licences (`app/licences.gradle`); Gradle itself by its version (`gradlew`)
   build.ps1   builds the library and puts it where Gradle packs it; with `-Lint` it lints it
   check_apk.py   looks into a release package: section 6
 crates/parties-phone/src/                 the client put together, and what follows it for a phone; no Android in it
@@ -535,7 +535,12 @@ The translator runs our code for ARM, but the system and the graphics are those 
 - **The library names no folder of the computer it was built on.** `build.ps1` gives them short names, for Rust and for C: `/cargo` for cargo's,
   `/rust`, `/ndk`, `/target`, and nothing for the repository. The rest of the path stays, and `parties-crash` reads the crate from it
   (`allowed.rs`). Before, more than two thousand paths began with the folder of the user.
-- **`check_apk.py` looks for all three in the finished package.** It reads the names from the sources, so a method that is new in Rust and
+- **The licences are in it** (document 11, section 5.4): `assets/THIRD-PARTY-NOTICES.txt`, `assets/licences.json` with the same for a page of the
+  application, and `assets/LICENSE.txt`. The release build makes them by itself (`host/app/licences.gradle`), so it wants cargo and `ANDROID_NDK_HOME`,
+  and the network once, for the POMs of the Java libraries: `./gradlew :app:javaLibraries` fetches them. They name 331 crates, 17 works inside of them, 45
+  Java libraries, three works inside of Kotlin's, the NDK in two entries and the standard library of Rust, and make the package 0.25 MB larger. **Nothing in the application reads them yet**: the page comes with
+  the phone layout, and the reading after it. Made here with stand-ins for the POMs, which this computer had not kept.
+- **`check_apk.py` looks for all four in the finished package.** It reads the names from the sources, so a method that is new in Rust and
   missing in the rules is found there.
 - **The icon** is the mark in one drawing, made by `packaging/icons/make.py`: on the accent, in a circle of 66 of its 108 dp, which every
   shape of a phone leaves whole. A themed icon has the same shape. The window, and with it the first screen of Android 12 and later, has the ground of the
@@ -576,6 +581,7 @@ Later, before step 9: an image of the oldest Android we promise; the one of Andr
 | 5 | What version one can do with pictures | Watch only, as on the iPhone |
 | 6 | May lurq's author be asked about Android, and may our shell be offered to him? | **Answered 2026-12-23: yes, as pull requests** |
 | 7 | What do we build on until lurq and winit have released it? | **Answered 2026-12-23: our fork of lurq, by commit, until lurq has the support itself.** It has since 0.88.0. The patch of winit is not taken: with the Back key given to the application the activity does not end that way, and where Android ends it the window is closed from our side |
+| 8 | Who reads the notices of the package once before the first release? | A person, for two things: the authors of `ndk`, `ndk-sys` and `ndk-context`, taken from the crates; and whether the 472 KB about the C library of Android are wanted (document 11, section 5.4) |
 
 ## 9. Risks
 
