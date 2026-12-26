@@ -422,7 +422,7 @@ pub const WORKS: &[Work] = &[
         purl: None,
     },
     // `sounds/generate.py` makes the cues, and names this instrument set as
-    // its default. Two of the twelve come from the script's own synthesiser.
+    // its default. Three of the thirteen files come from the script's own synthesiser.
     Work {
         inside: "parties-audio",
         name: "Fluid (R3) General MIDI SoundFont (the cues are played with it)",

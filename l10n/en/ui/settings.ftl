@@ -64,10 +64,16 @@ keys-add-hardware = Add a hardware key
 keys-keep-two = Keep at least two keys or a recovery phrase. Losing your only key locks you out.
 keys-title = Your keys
 keys-hint = Any of these keys signs you in. A new key is linked to each party the next time you connect.
-app-do-not-disturb = Do not disturb is on: no sounds or notices of others.
+app-sounds = Sounds
+app-sounds-hint = What you hear when others do something.
+# The sound is "Off", chosen in a list of the same card.
+app-sounds-off = The sound is off, so nothing plays. Choose one below.
+app-sounds-do-not-disturb = Do not disturb is on: you hear only what you do yourself.
 app-notifications = Notifications
+app-notifications-hint = Your system shows these while Parties is in the background.
+app-notifications-do-not-disturb = Do not disturb is on: no notifications are shown.
 app-sound = Sound
-app-sound-hint = For calls and notifications.
+app-sound-hint = Also plays when you mute or join a room.
 app-sound-volume = Sound volume
 app-sound-volume-hint = How loud the sounds play.
 app-check-now = Check now
@@ -318,18 +324,33 @@ update-installs = Version { $version } is ready. Parties restarts to install it.
 update-data-too-new = Version { $version } cannot open your data, because a newer version has changed it. It is not installed, and Parties stays as it is.
 
 update-failed = Updates could not be checked. Parties tries again later.
-app-notify-mentions = Mentions
-app-notify-joins = Someone joins your room
-app-notify-streams = A stream started
+# The events that have a sound and a notification of the system, each with a
+# switch of its own.
+app-event-mentions = Mentions
+app-event-streams = A stream started
+app-event-streams-hint = Someone in your room shares a screen or a camera.
+app-sound-mentions-hint = When someone @mentions you in a chat you are not looking at.
+app-sound-room = Someone joins or leaves your room
+app-sound-room-hint = One sound for joining, another for leaving.
+app-notice-mentions-hint = When someone @mentions you.
+app-notice-room = Someone joins your room
+app-notice-room-hint = Says who it is and which room.
+app-notice-own-stream = Your own stream lags
+app-notice-own-stream-hint = When your computer can't keep up, for example in a game.
+
+# What a screen reader calls the two switches of an event.
+# $event (String) - the title of the switch: Mentions
+app-switch-of-sound = { $event }, sound
+
+# $event (String) - the title of the switch: Mentions
+app-switch-of-notification = { $event }, notification
+
 app-start-with-system = Start with the system
 app-start-minimised = Start minimised
 app-close-to-tray = Close to tray
 # On a Mac the icon is in the menu bar.
 app-close-to-tray-mac = Close to menu bar
 app-overlay = Show overlay
-app-notify-mentions-hint = When someone @mentions you.
-app-notify-joins-hint = A sound in voice, a notice in the background.
-app-notify-streams-hint = A sound in voice, a notice in the background.
 app-start-with-system-hint = Open Parties when you sign in.
 app-start-minimised-hint = Open straight to the tray.
 # On a Mac the icon is in the menu bar.
@@ -339,7 +360,7 @@ app-overlay-hint = Traffic, packet loss and freezes, live.
 app-crash-reports = Send crash reports
 app-crash-reports-hint = When Parties crashes or a part of it fails, it sends what it was doing in the program: the version, the system, the graphics card and the place in the code. Never messages, names or addresses.
 
-# The sounds of the notifications.
+# The sounds to choose from.
 app-sound-chime = Soft chime
 
 app-sound-off = Off

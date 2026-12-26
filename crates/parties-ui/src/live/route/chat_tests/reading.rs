@@ -97,6 +97,41 @@ fn what_comes_while_one_reads_further_up_is_read_when_the_end_comes_into_view() 
 }
 
 #[test]
+fn the_chat_on_show_is_the_one_in_the_middle_of_the_window() {
+    let mut sources = one_party();
+    came(&mut sources, 3, 3);
+    let mut view = on_party();
+    chat_upkeep(&mut view, &sources);
+    assert_eq!(chat_on_show(&view, &sources), Some(KEY));
+    // Wherever it is scrolled to, and whichever program is in front: that
+    // is not for the window to say.
+    end_in_view(&mut view, &sources, false);
+    view.attended = false;
+    assert_eq!(chat_on_show(&view, &sources), Some(KEY));
+
+    // Another page, and back.
+    for page in [View::Settings, View::Home] {
+        go(&mut view, &sources, Command::ShowView(page));
+        assert_eq!(chat_on_show(&view, &sources), None, "{page:?}");
+        go(
+            &mut view,
+            &sources,
+            Command::ShowView(View::Party(PartyId(1))),
+        );
+        assert_eq!(chat_on_show(&view, &sources), Some(KEY));
+    }
+
+    // The room the user is in, and its chat again.
+    data(&mut sources).voice_states = table(vec![voice_state(MY_SESSION, ME, LOBBY)], |voice| {
+        voice.session_id
+    });
+    go(&mut view, &sources, Command::ShowRoom);
+    assert_eq!(chat_on_show(&view, &sources), None);
+    go(&mut view, &sources, Command::ShowChat);
+    assert_eq!(chat_on_show(&view, &sources), Some(KEY));
+}
+
+#[test]
 fn sending_and_pressing_the_channel_again_lead_to_the_end() {
     let mut sources = one_party();
     came(&mut sources, 3, 3);

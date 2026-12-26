@@ -72,7 +72,7 @@ use tokio::task::JoinHandle;
 use zeroize::Zeroizing;
 
 use crate::crash_reports;
-use crate::facts::{self, Facts, NotifyFor};
+use crate::facts::{self, Facts};
 use crate::hotkeys::{self, HotkeyEvent, HotkeyService, HotkeySignal};
 use crate::instance::{Answer, Handover};
 use crate::l10n::msg;
@@ -87,6 +87,7 @@ use crate::updates::{UpdateSetup, Updater};
 
 mod outside;
 mod place;
+mod told;
 mod ui_queue;
 mod updating;
 
@@ -745,38 +746,6 @@ impl Inner {
             tracing::warn!(%error, "the handler of parties:// links could not be registered");
         }
     }
-
-    // ----- Cues and notifications -----
-
-    /// What happened in the engine: its sounds and its notifications.
-    fn happened(&self, happenings: &[facts::Happening]) {
-        if happenings.is_empty() {
-            return;
-        }
-        // The settings as the window holds them now: a switch, the volume
-        // slider or "Do not disturb" counts from the next sound on.
-        let Some(app) = self.model().map(|model| model.app()) else {
-            return;
-        };
-        let volume = facts::cue_volume(app.sounds, app.sound_volume);
-        let wanted = NotifyFor {
-            mentions: app.is_on(AppSwitch::NotifyMentions),
-            room_joins: app.is_on(AppSwitch::NotifyRoomJoins),
-            streams: app.is_on(AppSwitch::NotifyStreams),
-            do_not_disturb: app.do_not_disturb,
-        };
-        let in_front = self.window.is_in_front();
-        for happening in happenings {
-            if let (Some(volume), Some(cue)) = (volume, facts::cue(happening, wanted)) {
-                self.cues.play(cue, volume);
-            }
-            if let Some(notification) = facts::notification(happening, wanted, in_front)
-                && let Err(error) = self.notifier.notify(&notification)
-            {
-                tracing::warn!(%error, "a notification could not be shown");
-            }
-        }
-    }
 }
 
 /// Reads a file as a recovery phrase: text of at most
@@ -877,12 +846,17 @@ async fn follow(inner: Weak<Inner>, mut state: StateReader) {
             }
             alive
         });
+        let looked_at = inner.upgrade().and_then(|inner| inner.chat_looked_at());
         let mut facts = Facts::new();
         for session in &engine.sessions {
             let Some(mut reader) = state.session(session.id) else {
                 continue;
             };
-            facts.insert(session.id.get(), facts::of_session(&reader.snapshot()));
+            let looked_at = looked_at
+                .filter(|chat| chat.session.0 == session.id.get())
+                .map(|chat| chat.channel);
+            let known = facts::of_session(&reader.snapshot(), looked_at);
+            facts.insert(session.id.get(), known);
             watchers.entry(session.id.get()).or_insert_with(|| {
                 let changed = Arc::clone(&changed);
                 tokio::spawn(async move {

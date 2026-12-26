@@ -2,28 +2,36 @@
 //! words.
 
 use parties_ui::l10n::APP;
+use parties_ui::model::{AppSettings, AppSwitch};
 
 use super::Happening;
 use crate::l10n::msg;
 use crate::services::Notification;
 
-/// Which notifications the App settings ask for.
+/// Which notifications the App settings ask for: the card "Notifications".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NotifyFor {
-    /// "Notify when someone mentions me".
+    /// "Mentions".
     pub mentions: bool,
-    /// "Notify when someone joins my room".
-    pub room_joins: bool,
-    /// "Notify when a stream goes live".
+    /// "Someone joins your room".
+    pub room: bool,
+    /// "A stream started".
     pub streams: bool,
-    /// "Do not disturb": no notification, and no sound of what others do.
+    /// "Your own stream lags".
+    pub own_stream: bool,
+    /// "Do not disturb": no notification.
     pub do_not_disturb: bool,
 }
 
-impl NotifyFor {
-    /// Whether the user wants any notification at all.
-    const fn any(self) -> bool {
-        self.mentions || self.room_joins || self.streams
+impl From<&AppSettings> for NotifyFor {
+    fn from(app: &AppSettings) -> Self {
+        Self {
+            mentions: app.is_on(AppSwitch::NoticeMentions),
+            room: app.is_on(AppSwitch::NoticeRoom),
+            streams: app.is_on(AppSwitch::NoticeStreams),
+            own_stream: app.is_on(AppSwitch::NoticeOwnStream),
+            do_not_disturb: app.do_not_disturb,
+        }
     }
 }
 
@@ -59,7 +67,7 @@ pub fn notification(
         return None;
     }
     let (party, body) = match happening {
-        Happening::OthersJoined { party, room, names } if wanted.room_joins => (
+        Happening::OthersJoined { party, room, names } if wanted.room => (
             party,
             about(
                 names,
@@ -89,9 +97,7 @@ pub fn notification(
                 msg::notify_mentioned_more,
             ),
         ),
-        // No switch is about the user's own stream. Whoever turned every
-        // notification off wants none of this either.
-        Happening::ShareBehind { party } if wanted.any() => {
+        Happening::ShareBehind { party } if wanted.own_stream => {
             (party, msg::notify_share_behind().to_owned())
         }
         _ => return None,
@@ -112,53 +118,137 @@ mod tests {
 
     const ALL: NotifyFor = NotifyFor {
         mentions: true,
-        room_joins: true,
+        room: true,
         streams: true,
+        own_stream: true,
         do_not_disturb: false,
     };
 
-    fn behind() -> Happening {
-        Happening::ShareBehind {
-            party: "Night shift".to_owned(),
-        }
-    }
-
     #[test]
     fn a_share_that_falls_behind_is_told_outside_of_the_window() {
-        let shown = notification(&behind(), ALL, false).expect("a notification");
+        let behind = Happening::ShareBehind {
+            party: "Night shift".to_owned(),
+        };
+        let shown = notification(&behind, ALL, false).expect("a notification");
         assert_eq!(shown.title, "Night shift");
         assert_eq!(shown.body, msg::notify_share_behind());
         // The window has its own notice.
-        assert_eq!(notification(&behind(), ALL, true), None);
+        assert_eq!(notification(&behind, ALL, true), None);
     }
 
     #[test]
-    fn a_user_who_wants_no_notifications_gets_none_of_their_share() {
-        let quiet = NotifyFor {
-            do_not_disturb: true,
-            ..ALL
+    fn what_others_do_is_told_while_another_window_is_in_front() {
+        let joined = Happening::OthersJoined {
+            party: "Night Shift".to_owned(),
+            room: "Lobby".to_owned(),
+            names: vec!["Mila".to_owned()],
         };
-        assert_eq!(notification(&behind(), quiet, false), None);
-        assert_eq!(notification(&behind(), NotifyFor::default(), false), None);
-        // Any switch that is on is a user who wants to be told.
-        for wanted in [
-            NotifyFor {
-                mentions: true,
-                ..NotifyFor::default()
-            },
-            NotifyFor {
-                room_joins: true,
-                ..NotifyFor::default()
-            },
-            NotifyFor {
-                streams: true,
-                ..NotifyFor::default()
-            },
+        let live = Happening::StreamsStarted {
+            party: String::new(),
+            room: "Lobby".to_owned(),
+            names: vec!["Mila".to_owned(), "Juno".to_owned(), String::new()],
+        };
+        assert_eq!(
+            notification(&joined, ALL, false),
+            Some(Notification {
+                title: "Night Shift".to_owned(),
+                body: "Mila joined Lobby".to_owned(),
+            })
+        );
+        assert_eq!(
+            notification(&live, ALL, false),
+            Some(Notification {
+                title: "Parties".to_owned(),
+                body: "Mila and 2 others went live in Lobby".to_owned(),
+            })
+        );
+        // The window is in front: the user sees it happen.
+        assert_eq!(notification(&joined, ALL, true), None);
+        // What has no notification never gets one.
+        for quiet in [
+            Happening::Connected,
+            Happening::Disconnected,
+            Happening::JoinedRoom,
+            Happening::LeftRoom,
+            Happening::OthersLeft,
+            Happening::Muted(true),
+            Happening::Deafened(false),
         ] {
-            assert!(
-                notification(&behind(), wanted, false).is_some(),
-                "{wanted:?}"
-            );
+            assert_eq!(notification(&quiet, ALL, false), None, "{quiet:?}");
         }
+    }
+
+    #[test]
+    fn a_mention_names_the_channels_it_was_written_in() {
+        let one_channel = Happening::Mentioned {
+            party: "Night Shift".to_owned(),
+            channels: vec!["general".to_owned()],
+        };
+        assert_eq!(
+            notification(&one_channel, ALL, false),
+            Some(Notification {
+                title: "Night Shift".to_owned(),
+                body: "You were mentioned in general".to_owned(),
+            })
+        );
+        // Not for a window that is in front.
+        assert_eq!(notification(&one_channel, ALL, true), None);
+        // Several channels are named, then counted; one without a name is
+        // "a channel".
+        let mentioned = |channels: &[&str]| {
+            said(&Happening::Mentioned {
+                party: String::new(),
+                channels: owned(channels),
+            })
+        };
+        assert_eq!(
+            mentioned(&["general", "clips"]),
+            "You were mentioned in general and clips"
+        );
+        assert_eq!(
+            mentioned(&["general", "clips", "links"]),
+            "You were mentioned in general and 2 other channels"
+        );
+        assert_eq!(mentioned(&[""]), "You were mentioned in a channel");
+    }
+
+    #[test]
+    fn people_are_named_or_counted() {
+        let joined = |names: &[&str]| {
+            said(&Happening::OthersJoined {
+                party: String::new(),
+                room: "Lobby".to_owned(),
+                names: owned(names),
+            })
+        };
+        let live = |names: &[&str]| {
+            said(&Happening::StreamsStarted {
+                party: String::new(),
+                room: "Lobby".to_owned(),
+                names: owned(names),
+            })
+        };
+        for (names, who) in [
+            (&["Mila"][..], "Mila"),
+            (&["Mila", "Juno"], "Mila and Juno"),
+            (&["Mila", "Juno", "Sol"], "Mila and 2 others"),
+            (&[""], "Someone"),
+            (&[], "Someone"),
+        ] {
+            assert_eq!(joined(names), format!("{who} joined Lobby"));
+            assert_eq!(live(names), format!("{who} went live in Lobby"));
+        }
+    }
+
+    /// The text of the notification about `happening`, with every kind
+    /// wanted.
+    fn said(happening: &Happening) -> String {
+        notification(happening, ALL, false)
+            .expect("a notification")
+            .body
+    }
+
+    fn owned(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
     }
 }

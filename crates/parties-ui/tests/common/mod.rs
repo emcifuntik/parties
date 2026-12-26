@@ -233,7 +233,11 @@ impl Harness {
     /// 0 is its left edge and 1 its right one.
     pub fn press(&mut self, id: &str, along: f32, button: MouseButton) {
         let (x, y, width, height) = self.bounds(id);
-        let (x, y) = (x + width * along, y + height / 2.0);
+        self.press_at((x + width * along, y + height / 2.0), button);
+    }
+
+    /// The same at a place of the window.
+    pub fn press_at(&mut self, (x, y): (f32, f32), button: MouseButton) {
         self.tree.mouse_move(x, y);
         self.tree.mouse_down(x, y, button);
         self.tree.mouse_up(x, y, button);

@@ -68,6 +68,8 @@ pub struct Node {
     pub rect: Rect,
     /// It found no room and is not drawn.
     pub dropped: bool,
+    /// The window says that there is nothing here to act on now.
+    inert: bool,
     /// Inside something that scrolls.
     scrolls: bool,
     /// The start of a text that is shown whole somewhere else: it ends in
@@ -147,6 +149,7 @@ fn walk(
             h: layout.size.height,
         },
         dropped,
+        inert: element.has_class("inert"),
         scrolls,
         excerpt: element.has_class(EXCERPT_CLASS),
     };
@@ -279,6 +282,12 @@ pub fn name(nodes: &[Node], index: usize) -> String {
 /// Whether the element at `index` is the one called `id` or in it.
 pub fn is_in(nodes: &[Node], index: usize, id: &str) -> bool {
     around(nodes, index).any(|node| node.id.as_deref() == Some(id))
+}
+
+/// Whether the element at `index` is or is in a part of the window that has
+/// nothing to act on now.
+pub fn is_inert(nodes: &[Node], index: usize) -> bool {
+    around(nodes, index).any(|node| node.inert)
 }
 
 /// Whether there is a text in the element at `index`.

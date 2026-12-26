@@ -39,7 +39,7 @@ use parties_transport::handshake::client::{
     Authentication, ClientInfo, JoinCredential, Login, ServerCheck,
 };
 use parties_transport::{ClientConfig, ClientEndpoint, ClientSession, ServerTrust};
-use parties_ui::model::{Onboarding, ShellState};
+use parties_ui::model::{Onboarding, PartyId, ShellState, View};
 use parties_ui::{Command, ShellModel};
 
 /// The longest any step of a test may take. Far above what loopback needs,
@@ -99,6 +99,27 @@ pub async fn make_identity(shell: &Shell) {
     .await;
     model.dispatch(Command::SetPhraseWritten(true));
     model.dispatch(Command::FinishBackup);
+}
+
+/// Joins the party of `code` through the join dialog, and returns its id
+/// once it is in front.
+pub async fn join_party(shell: &Shell, code: String) -> PartyId {
+    let model = shell.model();
+    let before = model.snapshot().switcher.view;
+    model.dispatch(Command::JoinWithCode);
+    model.join_code_dialog_signal().set(code);
+    model.dispatch(Command::ContinueJoin);
+    let state = shows(&model, "the party", |state| {
+        // A party is in the list a moment before it comes to the front.
+        matches!(state.switcher.view, View::Party(_))
+            && state.switcher.view != before
+            && !state.voice_rooms.is_empty()
+    })
+    .await;
+    let View::Party(party) = state.switcher.view else {
+        unreachable!();
+    };
+    party
 }
 
 /// Waits until every effect the commands so far asked for has run.
@@ -222,6 +243,15 @@ impl TestServer {
     /// Starts a new server over the data in `dir`, with a key of its own
     /// made from `seed`: two servers of one test are two parties.
     pub fn start_with_key(dir: &Path, seed: u8) -> Self {
+        Self::start_at(dir, seed, wall_clock().0)
+    }
+
+    /// The same as if at `now_ms` of the wall clock. The ids of what a server makes come from
+    /// its clock: two servers of one moment have channels with the same
+    /// ids.
+    pub fn start_at(dir: &Path, seed: u8, now_ms: u64) -> Self {
+        let mut now = wall_clock();
+        now.0 = now_ms;
         let key = Arc::new(SigningKey::from_seed(&[seed; 32]));
         let mut storage = Storage::open(&dir.join("parties.db")).expect("the database opens");
         storage.migrate().expect("the database migrates");
@@ -232,7 +262,7 @@ impl TestServer {
             host: Host::parse("127.0.0.1").expect("a host"),
             port: None,
         });
-        let mut world = World::open(storage, config, wall_clock()).expect("the world opens");
+        let mut world = World::open(storage, config, now).expect("the world opens");
         let (claim, _) = world.issue_owner_code(wall_clock());
         let claim = claim.expect("a new server has a first join code");
         let server = Server::start(

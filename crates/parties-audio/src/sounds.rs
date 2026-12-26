@@ -1,8 +1,8 @@
 //! The cues: the short sounds the client plays when something happens.
 //!
-//! The twelve cues are the files in `sounds/` of the repository, 16-bit
-//! mono at 48 kHz, built into the crate (about 1 MiB) and decoded once
-//! into a [`SoundBank`]. A [`CuePlayer`] plays up to
+//! The sounds of the cues are the thirteen files in `sounds/` of the
+//! repository, 16-bit mono at 48 kHz, built into the crate (about 1 MiB)
+//! and decoded once into a [`SoundBank`]. A [`CuePlayer`] plays up to
 //! [`MAX_PLAYING_CUES`] of them at a time into a signal it is given.
 //!
 //! The player is one more source of the playback chain
@@ -11,12 +11,14 @@
 
 use std::sync::Arc;
 
-use thiserror::Error;
+pub use self::wav::{WavError, decode_wav};
+use crate::constants::{VOLUME_MAX_POSITION, clamp_position, volume_position_to_gain};
 
-use crate::constants::{SAMPLE_RATE, VOLUME_MAX_POSITION, clamp_position, volume_position_to_gain};
+mod wav;
 
 /// How many cues play at the same time. A cue asked for while all are busy is
-/// not played.
+/// not played. One about what others do takes one of them at most
+/// ([`CuePlayer::play`]).
 pub const MAX_PLAYING_CUES: usize = 8;
 
 /// A cue.
@@ -44,13 +46,18 @@ pub enum Cue {
     ServerDisconnected,
     /// Someone in your channel started to share a screen.
     StreamStarted,
+    /// Your own screen share is live. It sounds as [`Self::StreamStarted`]
+    /// does, and is a cue of its own because it is not about others.
+    ShareLive,
     /// Someone started to watch your screen.
     ViewerJoined,
+    /// Someone mentioned you.
+    Mentioned,
 }
 
 impl Cue {
     /// Every cue.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::Mute,
         Self::Unmute,
         Self::Deafen,
@@ -62,8 +69,24 @@ impl Cue {
         Self::ServerConnected,
         Self::ServerDisconnected,
         Self::StreamStarted,
+        Self::ShareLive,
         Self::ViewerJoined,
+        Self::Mentioned,
     ];
+
+    /// Whether the cue is about what others do. Then it is not for the user
+    /// to say how often it is asked for: whoever may write, join a room or
+    /// share in it can do so many times in a moment.
+    const fn is_of_others(self) -> bool {
+        matches!(
+            self,
+            Self::UserJoined
+                | Self::UserLeft
+                | Self::StreamStarted
+                | Self::ViewerJoined
+                | Self::Mentioned
+        )
+    }
 
     const fn index(self) -> usize {
         self as usize
@@ -86,102 +109,13 @@ impl Cue {
             Self::ServerDisconnected => {
                 include_bytes!("../../../sounds/parties-server-disconnected.wav")
             }
-            Self::StreamStarted => include_bytes!("../../../sounds/parties-stream-started.wav"),
+            Self::StreamStarted | Self::ShareLive => {
+                include_bytes!("../../../sounds/parties-stream-started.wav")
+            }
             Self::ViewerJoined => include_bytes!("../../../sounds/parties-viewer-joined.wav"),
+            Self::Mentioned => include_bytes!("../../../sounds/parties-mentioned.wav"),
         }
     }
-}
-
-/// Why a sound file was not taken.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
-pub enum WavError {
-    /// The file does not start with a RIFF header of type WAVE.
-    #[error("not a WAVE file")]
-    NotWave,
-    /// The file ends inside a chunk header.
-    #[error("the file ends inside a chunk")]
-    Truncated,
-    /// There is no format chunk before the samples.
-    #[error("no format chunk")]
-    NoFormat,
-    /// The samples are not 16-bit mono PCM at 48 kHz.
-    #[error(
-        "unsupported format: tag {format_tag}, {channels} channels, {sample_rate} Hz, {bits} bits"
-    )]
-    UnsupportedFormat {
-        /// The format tag; 1 is PCM.
-        format_tag: u16,
-        /// The number of channels.
-        channels: u16,
-        /// The sample rate.
-        sample_rate: u32,
-        /// Bits per sample.
-        bits: u16,
-    },
-    /// There is no data chunk.
-    #[error("no data chunk")]
-    NoData,
-}
-
-fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
-    let pair = bytes.get(at..at.checked_add(2)?)?;
-    Some(u16::from_le_bytes([pair[0], pair[1]]))
-}
-
-fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
-    let quad = bytes.get(at..at.checked_add(4)?)?;
-    Some(u32::from_le_bytes([quad[0], quad[1], quad[2], quad[3]]))
-}
-
-/// Decodes a WAVE file of 16-bit mono PCM at 48 kHz into samples between -1
-/// and 1. A data chunk that claims more bytes than the file has is cut at the
-/// end of the file. The chunks are walked and the format is checked, so a file
-/// of another format is an error and not noise.
-pub fn decode_wav(bytes: &[u8]) -> Result<Vec<f32>, WavError> {
-    if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
-        return Err(WavError::NotWave);
-    }
-    let mut position = 12;
-    let mut format_seen = false;
-    while position < bytes.len() {
-        let id = bytes
-            .get(position..position + 4)
-            .ok_or(WavError::Truncated)?;
-        let size = u32_at(bytes, position + 4).ok_or(WavError::Truncated)? as usize;
-        let body = position + 8;
-        match id {
-            b"fmt " => {
-                let format_tag = u16_at(bytes, body).ok_or(WavError::Truncated)?;
-                let channels = u16_at(bytes, body + 2).ok_or(WavError::Truncated)?;
-                let sample_rate = u32_at(bytes, body + 4).ok_or(WavError::Truncated)?;
-                let bits = u16_at(bytes, body + 14).ok_or(WavError::Truncated)?;
-                if format_tag != 1 || channels != 1 || sample_rate != SAMPLE_RATE || bits != 16 {
-                    return Err(WavError::UnsupportedFormat {
-                        format_tag,
-                        channels,
-                        sample_rate,
-                        bits,
-                    });
-                }
-                format_seen = true;
-            }
-            b"data" => {
-                if !format_seen {
-                    return Err(WavError::NoFormat);
-                }
-                let end = body.saturating_add(size).min(bytes.len());
-                let samples = bytes[body..end]
-                    .chunks_exact(2)
-                    .map(|pair| f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32768.0)
-                    .collect();
-                return Ok(samples);
-            }
-            _ => {}
-        }
-        // Chunks are padded to an even length.
-        position = body.saturating_add(size).saturating_add(size & 1);
-    }
-    Err(WavError::NoData)
 }
 
 /// The decoded cues: about 2 MiB of samples, made once and shared.
@@ -233,9 +167,16 @@ impl CuePlayer {
         }
     }
 
-    /// Starts a cue. Returns `false` when [`MAX_PLAYING_CUES`] cues are
-    /// playing already: the cue is dropped.
+    /// Starts a cue. Returns `false` when it is dropped: when
+    /// [`MAX_PLAYING_CUES`] cues are playing already, and when it is about
+    /// what others do and still sounds. So a burst of messages is no louder
+    /// than one of them, and others cannot take every voice from the sounds
+    /// of what the user does.
     pub fn play(&mut self, cue: Cue) -> bool {
+        let sounds = |voice: &Option<(Cue, usize)>| voice.is_some_and(|(other, _)| other == cue);
+        if cue.is_of_others() && self.playing.iter().any(sounds) {
+            return false;
+        }
         match self.playing.iter_mut().find(|voice| voice.is_none()) {
             Some(voice) => {
                 *voice = Some((cue, 0));
@@ -307,24 +248,6 @@ impl CuePlayer {
 mod tests {
     use super::*;
 
-    fn wav(format_tag: u16, channels: u16, sample_rate: u32, bits: u16, data: &[u8]) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(b"RIFF");
-        bytes.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
-        bytes.extend_from_slice(b"WAVEfmt ");
-        bytes.extend_from_slice(&16u32.to_le_bytes());
-        bytes.extend_from_slice(&format_tag.to_le_bytes());
-        bytes.extend_from_slice(&channels.to_le_bytes());
-        bytes.extend_from_slice(&sample_rate.to_le_bytes());
-        bytes.extend_from_slice(&(sample_rate * 2).to_le_bytes());
-        bytes.extend_from_slice(&2u16.to_le_bytes());
-        bytes.extend_from_slice(&bits.to_le_bytes());
-        bytes.extend_from_slice(b"data");
-        bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        bytes.extend_from_slice(data);
-        bytes
-    }
-
     #[test]
     fn every_built_in_cue_decodes() {
         let bank = SoundBank::embedded().expect("the cues of the repository");
@@ -345,66 +268,22 @@ mod tests {
     }
 
     #[test]
-    fn a_wave_file_decodes_to_samples() {
-        let bytes = wav(1, 1, 48_000, 16, &[0x00, 0x40, 0x00, 0xC0, 0xFF, 0x7F]);
-        assert_eq!(decode_wav(&bytes), Ok(vec![0.5, -0.5, 32_767.0 / 32_768.0]));
-    }
-
-    #[test]
-    fn chunks_before_the_data_are_skipped() {
-        let mut bytes = wav(1, 1, 48_000, 16, &[0x00, 0x40]);
-        // Put a chunk of odd length, which mentions "data", before the
-        // samples.
-        let data_at = bytes.len() - 10;
-        let tail = bytes.split_off(data_at);
-        bytes.extend_from_slice(b"LIST");
-        bytes.extend_from_slice(&5u32.to_le_bytes());
-        bytes.extend_from_slice(b"data!");
-        bytes.push(0);
-        bytes.extend_from_slice(&tail);
-        assert_eq!(decode_wav(&bytes), Ok(vec![0.5]));
-    }
-
-    #[test]
-    fn files_that_are_not_what_the_player_needs_are_errors() {
-        assert_eq!(decode_wav(b""), Err(WavError::NotWave));
-        assert_eq!(decode_wav(b"RIFF\0\0\0\0AVI "), Err(WavError::NotWave));
-        assert_eq!(decode_wav(b"RIFF\0\0\0\0WAVE"), Err(WavError::NoData));
-        assert_eq!(decode_wav(b"RIFF\0\0\0\0WAVEfm"), Err(WavError::Truncated));
-        assert_eq!(
-            decode_wav(b"RIFF\0\0\0\0WAVEdata\x02\0\0\0\0\0"),
-            Err(WavError::NoFormat)
-        );
-        assert!(matches!(
-            decode_wav(&wav(1, 2, 48_000, 16, &[0; 8])),
-            Err(WavError::UnsupportedFormat { channels: 2, .. })
-        ));
-        assert!(matches!(
-            decode_wav(&wav(1, 1, 44_100, 16, &[0; 8])),
-            Err(WavError::UnsupportedFormat {
-                sample_rate: 44_100,
-                ..
-            })
-        ));
-        assert!(matches!(
-            decode_wav(&wav(3, 1, 48_000, 32, &[0; 8])),
-            Err(WavError::UnsupportedFormat { format_tag: 3, .. })
-        ));
-    }
-
-    #[test]
-    fn a_data_chunk_longer_than_the_file_is_cut() {
-        let mut bytes = wav(1, 1, 48_000, 16, &[0x00, 0x40, 0x00, 0x40]);
-        let size_at = bytes.len() - 8;
-        bytes[size_at..size_at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert_eq!(decode_wav(&bytes), Ok(vec![0.5, 0.5]));
-    }
-
-    #[test]
-    fn no_slice_of_a_cue_file_panics() {
-        let bytes = Cue::Mute.wav();
-        for end in (0..200).chain([bytes.len() - 1]) {
-            let _ = decode_wav(&bytes[..end]);
+    fn a_mention_is_as_loud_as_the_other_sounds_of_what_others_do() {
+        let bank = SoundBank::embedded().expect("the cues of the repository");
+        // The loudest 50 ms, which is what a short sound is heard as.
+        let level = |cue| {
+            let energy = |part: &[f32]| part.iter().map(|sample| sample * sample).sum::<f32>();
+            let parts = bank.samples(cue).windows(2400).step_by(480);
+            (parts.map(energy).fold(0.0, f32::max) / 2400.0).sqrt()
+        };
+        let peak = |cue| peak(bank.samples(cue));
+        for other in [Cue::UserJoined, Cue::UserLeft, Cue::StreamStarted] {
+            assert!(
+                (peak(Cue::Mentioned) - peak(other)).abs() < 0.001,
+                "{other:?}"
+            );
+            let ratio = level(Cue::Mentioned) / level(other);
+            assert!((0.67..1.5).contains(&ratio), "{other:?}: {ratio}");
         }
     }
 
@@ -443,6 +322,79 @@ mod tests {
         for (frame, sample) in block.chunks_exact(2).zip(expected) {
             assert_eq!(frame, [0.25 + sample, 0.25 + sample]);
         }
+    }
+
+    /// What is heard of `asked`, each cue at its frame: one second of it.
+    fn heard(player: &mut CuePlayer, asked: &[(usize, Cue)]) -> Vec<f32> {
+        let mut output = vec![0.0_f32; 48_000];
+        let mut from = 0;
+        for &(at, cue) in asked {
+            player.mix_into(&mut output[from..at], 1);
+            player.play(cue);
+            from = at;
+        }
+        player.mix_into(&mut output[from..], 1);
+        output
+    }
+
+    fn peak(samples: &[f32]) -> f32 {
+        samples
+            .iter()
+            .fold(0.0, |most, sample| most.max(sample.abs()))
+    }
+
+    #[test]
+    fn a_burst_of_what_others_do_is_no_louder_than_one() {
+        for cue in [
+            Cue::Mentioned,
+            Cue::UserJoined,
+            Cue::UserLeft,
+            Cue::StreamStarted,
+        ] {
+            let one = heard(&mut player(), &[(0, cue)]);
+            // Twelve messages at once, the most a server takes from one
+            // member, 1.5 ms apart.
+            let twelve: Vec<_> = (0..12).map(|n| (n * 72, cue)).collect();
+            let burst = heard(&mut player(), &twelve);
+            assert!(
+                burst == one,
+                "{cue:?}: {} against {}",
+                peak(&burst),
+                peak(&one)
+            );
+        }
+    }
+
+    #[test]
+    fn a_sound_of_others_plays_again_once_it_has_ended() {
+        let mut player = player();
+        assert!(player.play(Cue::Mentioned));
+        assert!(!player.play(Cue::Mentioned), "it still sounds");
+        // Another sound is another matter.
+        assert!(player.play(Cue::UserJoined));
+        let length = player.bank.samples(Cue::Mentioned).len();
+        player.mix_into(&mut vec![0.0_f32; length - 1], 1);
+        assert!(!player.play(Cue::Mentioned), "a sample is left");
+        player.mix_into(&mut [0.0], 1);
+        assert!(player.play(Cue::Mentioned));
+    }
+
+    #[test]
+    fn whatever_others_do_there_is_room_for_the_users_own_sounds() {
+        let mut player = player();
+        for _ in 0..MAX_PLAYING_CUES {
+            for cue in Cue::ALL.into_iter().filter(|cue| cue.is_of_others()) {
+                player.play(cue);
+            }
+        }
+        let taken = player.playing.iter().flatten().count();
+        assert_eq!(taken, 5, "a voice for each sound of others");
+        for own in [Cue::Mute, Cue::JoinChannel, Cue::ShareLive] {
+            assert!(player.play(own), "{own:?}");
+        }
+        // The user's own go over each other, as they always did.
+        player.stop_all();
+        assert!(player.play(Cue::Mute) && player.play(Cue::Mute));
     }
 
     #[test]

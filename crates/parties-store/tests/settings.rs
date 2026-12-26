@@ -82,9 +82,13 @@ fn changed() -> Settings {
         },
         hotkeys,
         app: AppSettings {
-            notify_mentions: false,
-            notify_room_joins: false,
-            notify_streams: true,
+            sound_mentions: false,
+            sound_room: false,
+            sound_streams: false,
+            notice_mentions: true,
+            notice_room: true,
+            notice_streams: true,
+            notice_own_stream: true,
             notification_sound: "glass".to_owned(),
             notification_volume: 0,
             do_not_disturb: true,
@@ -119,7 +123,7 @@ const ROWS: [(&str, i64); 8] = [
     ("voice", 13),
     ("video", 8),
     ("hotkeys", 8),
-    ("app", 13),
+    ("app", 17),
     ("updates", 3),
     ("appearance", 4),
     ("storage", 1),
@@ -171,9 +175,6 @@ fn the_defaults_are_the_documented_ones() {
     }
 
     let app = &settings.app;
-    assert!(app.notify_mentions);
-    assert!(app.notify_room_joins);
-    assert!(!app.notify_streams);
     assert_eq!(app.notification_sound, "soft-chime");
     assert_eq!(app.notification_volume, 100);
     assert!(!app.start_with_system);

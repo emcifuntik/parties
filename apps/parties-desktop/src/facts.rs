@@ -20,53 +20,56 @@
 //! | The user muted or unmuted | `Mute`, `Unmute` |
 //! | The user deafened or undeafened (it says nothing about mute then) | `Deafen`, `Undeafen` |
 //! | Someone in the user's room started a screen share or a camera | `StreamStarted` |
-//! | The user's own screen share is live | `StreamStarted` |
-//! | A message mentioned the user | none: there is no cue for it |
+//! | The user's own screen share is live | `ShareLive`, the same sound |
+//! | A message mentioned the user, in a chat they do not look at | `Mentioned` |
 //! | The user's computer does not keep up with their share | none: a sound in the middle of a game says nothing |
 //!
-//! `ViewerJoined` is never played: the engine has no video yet, so nobody
-//! can watch the user. Cues play at the volume of the sounds of the
-//! settings; with the sound "Off" or at volume 0 none plays
-//! ([`cue_volume`]).
+//! `ViewerJoined` is never played: the engine does not say who watches the
+//! user. Cues play at the volume of the sounds of the settings; with the
+//! sound "Off" or at volume 0 none plays ([`cue_volume`]).
 //!
-//! The switches of the App page gate the sound as well as the notification
-//! ([`cue`]): "Someone joins your room" the sounds of others coming and
-//! going, "A stream started" the sound of a stream of others. A share of
-//! the user has its sound whatever they say: started by a shortcut from
-//! within a game, it is the only sign that it runs. "Do not disturb"
-//! silences both, and every notification: what the user does still has
-//! its sound.
+//! The card "Sounds" of the App page has a switch for each kind of what
+//! others do ([`SoundFor`]): a mention, somebody who joins the room or
+//! leaves it, a stream that starts. What the user does, connecting and
+//! disconnecting have their sound whatever the switches say. So has a
+//! share of the user: started by a shortcut from within a game, it is the
+//! only sign that it runs. "Do not disturb" silences what the switches are
+//! about, and nothing else.
+//!
+//! A sound of what others do is not started while the same one still plays:
+//! ten messages at once are heard as one, and as loud. The player of the
+//! cues sees to that (`parties_audio::sounds::CuePlayer::play`), whichever
+//! session asked. The share of the user is a cue of its own, so that a
+//! stream of somebody else that starts just before never takes its sound.
 //!
 //! # When a notification is shown
 //!
 //! Only while the window is not the one in front, never while "Do not
-//! disturb" is on, and only for what the App settings ask for
-//! ([`notification`]): someone joined the user's room
-//! ("Notify when someone joins my room"), a stream started ("Notify when a
-//! stream goes live"), a message mentioned the user ("Mentions").
+//! disturb" is on, and only for what the card "Notifications" asks for
+//! ([`NotifyFor`]): a mention, somebody who joined the user's room, a
+//! stream that started, a share of the user that falls behind. A new
+//! client asks for none of them. The two cards have nothing to do with
+//! each other: a switch of the one changes nothing of the other, and the
+//! sound "Off" shows no notification less.
 //!
-//! A share of the user that falls behind has no switch of its own: it is
-//! told while any of the three is on, and as rarely as the engine says
-//! ([`KeepingUp::notices`]).
-//!
-//! A mention is read from the unread markers the engine keeps for every
-//! channel, open or not: a channel whose count of unread mentions rose
-//! since the facts before was mentioned in. Only while the session stays
-//! signed in: the mentions a sign-in finds waiting are on the channel
-//! list, and are not news. The notification names the channel and nobody
-//! else: the marker says how many, not who.
+//! A share that falls behind is told as rarely as the engine says
+//! ([`KeepingUp::notices`]); the notice in the window has no switch.
 //!
 //! Names in a notification are text of a server: they are shown as names,
 //! shortened to [`MAX_NAME_CHARS`], and never logged.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use parties_audio::sounds::Cue;
 use parties_core::{KeepingUp, SessionState, ShareKind, SharePhase};
 use parties_proto::v2::TrackKind;
 
+mod cue;
+mod mention;
 mod notification;
+#[cfg(test)]
+mod switches;
 
+pub use self::cue::{SoundFor, cue, cue_volume};
 pub use self::notification::{NotifyFor, notification};
 
 /// The most characters of a name a notification shows.
@@ -108,6 +111,12 @@ pub struct SessionFacts {
     /// its name and how many. No more rows than the session mirrors
     /// channels.
     pub mentions: BTreeMap<u64, (String, u32)>,
+    /// The newest message of every channel that has one, by the ids of both.
+    pub newest: BTreeMap<u64, u64>,
+    /// The channel whose chat the user looks at: it is in the middle of the
+    /// window, and the window is the one in front. The engine does not
+    /// know it; the shell does.
+    pub looked_at: Option<u64>,
 }
 
 /// The facts of every session, by the engine's id of the session.
@@ -118,9 +127,9 @@ fn shown(name: &str) -> String {
     name.chars().take(MAX_NAME_CHARS).collect()
 }
 
-/// The facts of a session's state.
+/// The facts of a session's state, and of the chat of it the user looks at.
 #[must_use]
-pub fn of_session(state: &SessionState) -> SessionFacts {
+pub fn of_session(state: &SessionState, looked_at: Option<u64>) -> SessionFacts {
     let connected = state.connection.is_connected();
     let name_of = |user_id: u64| {
         state
@@ -196,6 +205,12 @@ pub fn of_session(state: &SessionState) -> SessionFacts {
             .get(ShareKind::Screen)
             .map_or_else(KeepingUp::default, |share| share.keeping_up),
         mentions,
+        newest: state
+            .read_states
+            .values()
+            .map(|marker| (marker.channel_id, marker.last_message_id))
+            .collect(),
+        looked_at,
     }
 }
 
@@ -242,7 +257,7 @@ pub enum Happening {
         /// Who shares, by name.
         names: Vec<String>,
     },
-    /// Messages mentioned the user.
+    /// Messages mentioned the user, in chats they do not look at.
     Mentioned {
         /// The party.
         party: String,
@@ -325,18 +340,7 @@ pub fn changes(before: &Facts, after: &Facts) -> Vec<Happening> {
                     party: new.party.clone(),
                 });
             }
-            // A count that rose is a new mention. What a sign-in finds
-            // waiting is not: the channel list shows it.
-            let mentioned: Vec<String> = new
-                .mentions
-                .iter()
-                .filter(|(channel, (_, count))| {
-                    old.mentions
-                        .get(channel)
-                        .is_none_or(|(_, before)| count > before)
-                })
-                .map(|(_, (name, _))| name.clone())
-                .collect();
+            let mentioned = mention::channels(old, new);
             if !mentioned.is_empty() {
                 happened.push(Happening::Mentioned {
                     party: new.party.clone(),
@@ -348,48 +352,10 @@ pub fn changes(before: &Facts, after: &Facts) -> Vec<Happening> {
     happened
 }
 
-/// The cue of a happening; `None` for one that makes no sound, or whose
-/// sound the settings turned off.
-#[must_use]
-pub const fn cue(happening: &Happening, wanted: NotifyFor) -> Option<Cue> {
-    let others = !wanted.do_not_disturb;
-    Some(match happening {
-        Happening::Connected => Cue::ServerConnected,
-        Happening::Disconnected => Cue::ServerDisconnected,
-        Happening::JoinedRoom => Cue::JoinChannel,
-        Happening::LeftRoom => Cue::LeaveChannel,
-        Happening::OthersJoined { .. } if others && wanted.room_joins => Cue::UserJoined,
-        Happening::OthersLeft if others && wanted.room_joins => Cue::UserLeft,
-        Happening::Muted(true) => Cue::Mute,
-        Happening::Muted(false) => Cue::Unmute,
-        Happening::Deafened(true) => Cue::Deafen,
-        Happening::Deafened(false) => Cue::Undeafen,
-        Happening::ShareLive => Cue::StreamStarted,
-        Happening::StreamsStarted { .. } if others && wanted.streams => Cue::StreamStarted,
-        // The interface sounds have none for a mention, nor for a share
-        // that lags.
-        Happening::OthersJoined { .. }
-        | Happening::OthersLeft
-        | Happening::StreamsStarted { .. }
-        | Happening::Mentioned { .. }
-        | Happening::ShareBehind { .. } => return None,
-    })
-}
-
-/// The volume cues play at, as a slider position from 0 to 2, from the
-/// volume of the sounds in percent; `None` when the sounds are off or the
-/// volume is 0, which plays nothing.
-#[must_use]
-pub fn cue_volume(sounds: bool, percent: i32) -> Option<f32> {
-    let most = i32::from(*parties_store::settings::VOLUME_RANGE.end());
-    let percent = percent.clamp(0, most);
-    (sounds && percent > 0).then(|| percent as f32 / 100.0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::Notification;
+    use parties_audio::sounds::Cue;
 
     fn room(id: u64, others: &[(u64, &str)], streams: &[(u32, &str)]) -> Room {
         Room {
@@ -416,17 +382,8 @@ mod tests {
             sharing: false,
             keeping_up: KeepingUp::default(),
             mentions: BTreeMap::new(),
-        }
-    }
-
-    /// A session with unread mentions in these channels.
-    fn mentioned(channels: &[(u64, &str, u32)]) -> SessionFacts {
-        SessionFacts {
-            mentions: channels
-                .iter()
-                .map(|(id, name, count)| (*id, ((*name).to_owned(), *count)))
-                .collect(),
-            ..session(None)
+            newest: BTreeMap::new(),
+            looked_at: None,
         }
     }
 
@@ -435,21 +392,17 @@ mod tests {
     }
 
     /// Every switch on, "Do not disturb" off.
-    const ALL: NotifyFor = NotifyFor {
+    const ALL: SoundFor = SoundFor {
         mentions: true,
-        room_joins: true,
+        room: true,
         streams: true,
         do_not_disturb: false,
     };
 
     fn cues(before: &Facts, after: &Facts) -> Vec<Cue> {
-        cues_for(before, after, ALL)
-    }
-
-    fn cues_for(before: &Facts, after: &Facts, wanted: NotifyFor) -> Vec<Cue> {
         changes(before, after)
             .iter()
-            .filter_map(|happening| cue(happening, wanted))
+            .filter_map(|happening| cue(happening, ALL))
             .collect()
     }
 
@@ -541,25 +494,6 @@ mod tests {
     }
 
     #[test]
-    fn the_users_own_share_has_its_sound_whatever_the_switches_say() {
-        let quiet = one(session(Some(room(5, &[], &[]))));
-        let sharing = one(SessionFacts {
-            sharing: true,
-            ..session(Some(room(5, &[], &[])))
-        });
-        let nothing_of_others = NotifyFor {
-            streams: false,
-            do_not_disturb: true,
-            ..ALL
-        };
-        assert_eq!(
-            cues_for(&quiet, &sharing, nothing_of_others),
-            [Cue::StreamStarted]
-        );
-        assert_eq!(cues(&sharing, &quiet), [], "a share that ends is silent");
-    }
-
-    #[test]
     fn a_share_that_falls_behind_is_news_once_and_has_no_sound() {
         let sharing = |behind, notices| {
             one(SessionFacts {
@@ -600,231 +534,6 @@ mod tests {
             cues(&before, &after),
             [Cue::JoinChannel, Cue::ServerDisconnected]
         );
-    }
-
-    #[test]
-    fn the_volume_of_the_settings_is_the_volume_of_the_cues() {
-        assert_eq!(cue_volume(true, 0), None);
-        assert_eq!(cue_volume(true, 100), Some(1.0));
-        assert_eq!(cue_volume(true, 50), Some(0.5));
-        assert_eq!(cue_volume(true, 200), Some(2.0));
-        assert_eq!(cue_volume(true, 9000), Some(2.0), "never above the range");
-        assert_eq!(cue_volume(true, -5), None);
-        // The sound "Off": nothing plays, at any volume.
-        assert_eq!(cue_volume(false, 100), None);
-    }
-
-    #[test]
-    fn a_switch_gates_the_sound_it_names_and_do_not_disturb_those_of_others() {
-        let alone = one(session(Some(room(5, &[], &[]))));
-        let joined = one(session(Some(room(5, &[(2, "Juno")], &[]))));
-        let live = one(session(Some(room(5, &[(2, "Juno")], &[(9, "Juno")]))));
-        let no_joins = NotifyFor {
-            room_joins: false,
-            ..ALL
-        };
-        assert_eq!(cues_for(&alone, &joined, no_joins), []);
-        assert_eq!(cues_for(&joined, &alone, no_joins), [], "nor who leaves");
-        assert_eq!(cues_for(&joined, &live, no_joins), [Cue::StreamStarted]);
-        let no_streams = NotifyFor {
-            streams: false,
-            ..ALL
-        };
-        assert_eq!(cues_for(&joined, &live, no_streams), []);
-        assert_eq!(cues_for(&alone, &joined, no_streams), [Cue::UserJoined]);
-
-        // "Do not disturb": nothing of others, while what the user does
-        // keeps its sound.
-        let quiet = NotifyFor {
-            do_not_disturb: true,
-            ..ALL
-        };
-        assert_eq!(cues_for(&alone, &live, quiet), []);
-        assert_eq!(cues_for(&live, &alone, quiet), []);
-        let muted = one(SessionFacts {
-            muted: true,
-            ..session(Some(room(5, &[], &[])))
-        });
-        assert_eq!(cues_for(&alone, &muted, quiet), [Cue::Mute]);
-        assert_eq!(
-            cues_for(&Facts::new(), &alone, quiet),
-            [Cue::ServerConnected, Cue::JoinChannel]
-        );
-    }
-
-    #[test]
-    fn a_notification_needs_its_switch_and_a_window_that_is_not_in_front() {
-        let joined = Happening::OthersJoined {
-            party: "Night Shift".to_owned(),
-            room: "Lobby".to_owned(),
-            names: vec!["Mila".to_owned()],
-        };
-        let live = Happening::StreamsStarted {
-            party: String::new(),
-            room: "Lobby".to_owned(),
-            names: vec!["Mila".to_owned(), "Juno".to_owned(), String::new()],
-        };
-        let all = ALL;
-        assert_eq!(
-            notification(&joined, all, false),
-            Some(Notification {
-                title: "Night Shift".to_owned(),
-                body: "Mila joined Lobby".to_owned(),
-            })
-        );
-        assert_eq!(
-            notification(&live, all, false),
-            Some(Notification {
-                title: "Parties".to_owned(),
-                body: "Mila and 2 others went live in Lobby".to_owned(),
-            })
-        );
-        // The window is in front: the user sees it happen.
-        assert_eq!(notification(&joined, all, true), None);
-        // Each has its own switch.
-        let only_streams = NotifyFor {
-            streams: true,
-            ..NotifyFor::default()
-        };
-        assert_eq!(notification(&joined, only_streams, false), None);
-        assert!(notification(&live, only_streams, false).is_some());
-        assert_eq!(notification(&live, NotifyFor::default(), false), None);
-        // "Do not disturb" shows nothing, whatever the switches.
-        let quiet = NotifyFor {
-            do_not_disturb: true,
-            ..ALL
-        };
-        assert_eq!(notification(&joined, quiet, false), None);
-        assert_eq!(notification(&live, quiet, false), None);
-        // What has no notification never gets one.
-        for quiet in [
-            Happening::Connected,
-            Happening::Disconnected,
-            Happening::JoinedRoom,
-            Happening::LeftRoom,
-            Happening::OthersLeft,
-            Happening::Muted(true),
-            Happening::Deafened(false),
-        ] {
-            assert_eq!(notification(&quiet, all, false), None, "{quiet:?}");
-        }
-    }
-
-    #[test]
-    fn a_count_of_mentions_that_rose_is_a_mention() {
-        let none = one(session(None));
-        let once = one(mentioned(&[(7, "general", 1)]));
-        let twice = one(mentioned(&[(7, "general", 2), (8, "clips", 1)]));
-        let said = |channels: &[&str]| {
-            vec![Happening::Mentioned {
-                party: "Night Shift".to_owned(),
-                channels: channels.iter().map(|name| (*name).to_owned()).collect(),
-            }]
-        };
-        assert_eq!(changes(&none, &once), said(&["general"]));
-        // One more in a channel that had one, and the first in another.
-        assert_eq!(changes(&once, &twice), said(&["general", "clips"]));
-        // Reading them, and nothing new, is nothing.
-        assert_eq!(changes(&twice, &once), []);
-        assert_eq!(changes(&twice, &none), []);
-        assert_eq!(changes(&once, &once), []);
-        // What a sign-in finds waiting is not news, and neither is what a
-        // session that is gone had.
-        let found = changes(&Facts::new(), &once);
-        assert_eq!(found, [Happening::Connected]);
-        assert_eq!(changes(&once, &Facts::new()), [Happening::Disconnected]);
-        // A mention makes no sound.
-        assert_eq!(cues(&none, &once), []);
-    }
-
-    #[test]
-    fn a_mention_is_notified_when_its_switch_is_on() {
-        let one_channel = Happening::Mentioned {
-            party: "Night Shift".to_owned(),
-            channels: vec!["general".to_owned()],
-        };
-        let wanted = NotifyFor {
-            mentions: true,
-            ..NotifyFor::default()
-        };
-        assert_eq!(
-            notification(&one_channel, wanted, false),
-            Some(Notification {
-                title: "Night Shift".to_owned(),
-                body: "You were mentioned in general".to_owned(),
-            })
-        );
-        // Not for a window that is in front, and not without the switch.
-        assert_eq!(notification(&one_channel, wanted, true), None);
-        let others = NotifyFor {
-            room_joins: true,
-            streams: true,
-            ..NotifyFor::default()
-        };
-        assert_eq!(notification(&one_channel, others, false), None);
-        // Several channels are named, then counted; one without a name is
-        // "a channel".
-        let mentioned = |channels: &[&str]| {
-            said(&Happening::Mentioned {
-                party: String::new(),
-                channels: owned(channels),
-            })
-        };
-        assert_eq!(
-            mentioned(&["general", "clips"]),
-            "You were mentioned in general and clips"
-        );
-        assert_eq!(
-            mentioned(&["general", "clips", "links"]),
-            "You were mentioned in general and 2 other channels"
-        );
-        assert_eq!(mentioned(&[""]), "You were mentioned in a channel");
-    }
-
-    #[test]
-    fn people_are_named_or_counted() {
-        let joined = |names: &[&str]| {
-            said(&Happening::OthersJoined {
-                party: String::new(),
-                room: "Lobby".to_owned(),
-                names: owned(names),
-            })
-        };
-        let live = |names: &[&str]| {
-            said(&Happening::StreamsStarted {
-                party: String::new(),
-                room: "Lobby".to_owned(),
-                names: owned(names),
-            })
-        };
-        for (names, who) in [
-            (&["Mila"][..], "Mila"),
-            (&["Mila", "Juno"], "Mila and Juno"),
-            (&["Mila", "Juno", "Sol"], "Mila and 2 others"),
-            (&[""], "Someone"),
-            (&[], "Someone"),
-        ] {
-            assert_eq!(joined(names), format!("{who} joined Lobby"));
-            assert_eq!(live(names), format!("{who} went live in Lobby"));
-        }
-    }
-
-    /// The text of the notification about `happening`, with every kind
-    /// wanted.
-    fn said(happening: &Happening) -> String {
-        let wanted = NotifyFor {
-            mentions: true,
-            room_joins: true,
-            streams: true,
-            ..NotifyFor::default()
-        };
-        notification(happening, wanted, false)
-            .expect("a notification")
-            .body
-    }
-
-    fn owned(names: &[&str]) -> Vec<String> {
-        names.iter().map(|name| (*name).to_owned()).collect()
     }
 
     #[test]

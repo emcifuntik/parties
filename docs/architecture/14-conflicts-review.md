@@ -221,7 +221,7 @@ streams. Where one of them conflicts with an older rule, it is listed.
 
 - **Where:** `apps/parties-desktop/src/shell.rs:752-770`; `crates/parties-ui/src/model/settings.rs:341-342`; `live/route/mod.rs:854-869`.
 - **Conflict:** the three switches gate the toast, not the sound their text names; the sound list never opens and the cue volume has no control. "Do not disturb" is sent once to the sessions connected at that moment, not kept, and silences nothing.
-- **Decision:** the switches gate both; cues get a volume and an off; "Do not disturb" is a stored state of the client that silences both and is sent again on connect.
+- **Decision:** the switches gate both; cues get a volume and an off; "Do not disturb" is a stored state of the client that silences both and is sent again on connect. Since 2026-12-26 a sound and its notification have a switch each ([08](08-client-design.md), section 7).
 - **Checked:** twice. **State:** fixed.
 
 ### C-28. A shortcut capture never ends
