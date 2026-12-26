@@ -1,6 +1,7 @@
 //! The user's side of a test: a live core over an engine of its own, and
 //! what it starts with.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use parties_audio::device::virtual_device::VirtualBackend;
@@ -38,6 +39,9 @@ pub struct Setup {
     /// Changes the database before the core starts.
     pub prepare: Box<dyn FnOnce(&mut Store) + Send>,
     pub options: LiveOptions,
+    /// The database file and the keystore of a device that is there before
+    /// the client and after it. Without them both are in memory.
+    pub device: Option<(PathBuf, Arc<MemoryKeystore>)>,
     pub config: EngineConfig,
     /// Synthetic audio devices: the test keeps a clone to feed the
     /// microphone and to change the lists. Without them the client has a
@@ -57,6 +61,7 @@ impl Default for Setup {
             name: "Mila",
             prepare: Box::new(|_| {}),
             options: LiveOptions::default(),
+            device: None,
             config: config(),
             audio: None,
             video: None,
@@ -71,8 +76,11 @@ impl Live {
     }
 
     pub async fn with(setup: Setup) -> Self {
-        let keystore = Arc::new(MemoryKeystore::new());
-        let mut store = Store::open_in_memory().expect("a database in memory");
+        let (opened, keystore) = match setup.device {
+            Some((path, keystore)) => (Store::open(&path), keystore),
+            None => (Store::open_in_memory(), Arc::default()),
+        };
+        let mut store = opened.expect("a database");
         if let Some(seed) = setup.identity {
             let phrase = PhraseV2::from_entropy(&[seed; 16]).expect("a phrase");
             let secret = IdentitySecret::from_phrase(phrase);

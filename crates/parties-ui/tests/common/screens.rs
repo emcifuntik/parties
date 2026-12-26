@@ -15,7 +15,7 @@ use parties_ui::{
     },
 };
 
-use super::tree_for;
+use super::{audit::Node, tree_for};
 
 /// Ten files, as many as a message takes, with names of every length.
 pub fn ten_files() -> Pasted {
@@ -40,7 +40,7 @@ pub const SIZES: [(u32, u32); 9] = [
 
 /// The ids of what keeps the keyboard while it is open, the topmost first: a
 /// press beside it, or Escape, closes it, and nothing else is in reach.
-pub const LAYERS: [&str; 13] = [
+const LAYERS: [&str; 13] = [
     "list-popup",
     "message-menu",
     "picture-menu",
@@ -55,6 +55,13 @@ pub const LAYERS: [&str; 13] = [
     "picture-viewer",
     "profile-card",
 ];
+
+/// The layer of [`LAYERS`] that is on top.
+pub fn on_top(nodes: &[Node]) -> Option<&'static str> {
+    LAYERS
+        .into_iter()
+        .find(|layer| nodes.iter().any(|node| node.id.as_deref() == Some(layer)))
+}
 
 /// A screen: its name, the state it starts from and what is done to it.
 pub struct Screen {
@@ -328,9 +335,7 @@ pub fn screens() -> Vec<Screen> {
             admin(page),
         ));
     }
-    for name in [
-        "unlock", "intro", "linked", "problem", "touch", "pin", "name", "no-key",
-    ] {
+    for name in fixtures::KEY_DIALOGS {
         if let Some(state) = fixtures::glass_key_dialog(&none, name) {
             all.push(screen(&format!("key dialog / {name}"), state));
         }

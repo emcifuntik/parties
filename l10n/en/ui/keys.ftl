@@ -25,14 +25,9 @@ key-step-insert = Insert the key
 key-step-touch = Touch it
 key-step-name = Name it
 key-name-placeholder = A name to tell your keys apart
-key-hardware-no-copy = A hardware key cannot be copied. Add a spare key or keep a recovery phrase as well.
+key-hardware-no-copy = A hardware key cannot be copied, and no phrase brings it back. Add a second key as a spare.
 key-pin-title = Enter the PIN of your key
-
-# $party (String) - the name of a party
-key-pin-asked = { $party } asks for the PIN of your key as well as a touch.
-
 key-pin-label = PIN
-key-pin-private = The key checks the PIN itself. Neither the app nor the party ever sees it.
 key-phrase-title = Your recovery phrase
 key-phrase-warning = These words bring your identity back on another device. Anyone who has them can sign in as you: show them to nobody.
 
@@ -42,7 +37,7 @@ key-pin-attempts = { $count ->
    *[other] { $count } attempts left
 }
 
-# $code (String) - the error number of Windows: "0x80070005"
+# $code (String) - the error number of the system or of the key: "0x80070005"
 key-fault-failed-line = It reported error { $code }.
 
 # Whether a party knows the new key yet.
@@ -72,6 +67,98 @@ key-wait-hardware-asked = Windows is asking for your key and its PIN.
 key-wait-each-start = Needed each time Parties starts.
 key-wait-show-phrase = Show your recovery phrase
 key-wait-words-show = The words show once it has answered.
+
+# A security key on a Mac: no dialog of the system asks for it, so Parties
+# says each step itself. A title, a line and a note, one line each.
+key-plug-in = Plug in your security key
+
+key-plug-in-line = Put it into a USB port of your Mac.
+key-plug-in-new = It will hold your identity.
+# Shown when no key was seen for a while.
+key-plug-in-again = Already in? Take it out and put it in again.
+
+key-taken-out = The key was taken out. Put it in again.
+key-goes-on = Parties goes on by itself.
+key-choose = Touch the key you want to use
+
+# $count (Number) - how many security keys are plugged in, two at least
+key-choose-line = { $count ->
+    [one] { $count } security key is plugged in.
+   *[other] { $count } security keys are plugged in.
+}
+
+key-choose-note = Parties goes on with the one you touch.
+key-touch-line = Press its button or metal part with a finger.
+key-touch-note = Most keys blink while they wait.
+key-touch-again = Touch it once more
+key-touch-again-line = The key is set up. This touch reads it.
+key-finger = Put your finger on your key
+key-finger-line = Its reader checks that it is you.
+
+# $count (Number) - how often the finger may still not be recognised
+key-finger-refused = { $count ->
+    [one] Not recognised. { $count } attempt left.
+   *[other] Not recognised. { $count } attempts left.
+}
+
+key-finger-lift = Lift the finger, then put it down flat.
+
+# On a button.
+key-use-pin = Use the PIN instead
+
+# The PIN of the key, asked for by Parties.
+key-pin-line = It is the PIN of the key, not the password of your Mac.
+
+key-pin-finger-failed = The fingerprint did not work. The PIN of the key does.
+key-pin-touch-after = You touch the key after this.
+
+# $count (Number) - how often a wrong PIN may still be entered
+key-pin-refused = { $count ->
+    [one] Wrong PIN. { $count } attempt left, then the key locks for good.
+   *[other] Wrong PIN. { $count } attempts left.
+}
+
+# The key typed its one-time code into the field, as it does when touched.
+key-pin-was-code = That was a touch of the key, not a PIN. Type the PIN first.
+
+key-pin-passed-on = Only the key checks the PIN. Parties passes it on and does not keep it.
+
+# On the button of a PIN, while the key works.
+key-pin-checking = Checking
+
+# A key that has no PIN yet gets one.
+key-new-pin-title = Set a PIN for your key
+
+key-new-pin-line = Your key has none yet, and Parties needs one.
+key-new-pin-label = New PIN
+key-new-pin-again-label = The same PIN again
+
+# $count (Number) - the least number of characters, four at least
+key-new-pin-rule = At least { $count } characters: digits, letters or both.
+
+# $count (Number) - the least number of characters, four at least
+key-new-pin-short = Too short: at least { $count } characters.
+
+key-new-pin-differs = The two PINs are not the same.
+key-new-pin-refused = The key does not take this PIN. Choose another.
+key-new-pin-for-all = Other apps and websites will ask for this PIN too. If you forget it, the key has to be reset.
+
+# On a button.
+key-new-pin-set = Set PIN
+
+# Three wrong PINs in a row: a title, a line and three points.
+key-replug = Take the key out and put it back
+
+key-replug-line = After 3 wrong PINs in a row it asks for that.
+key-replug-goes-on = Parties goes on by itself once the key is back.
+
+# $count (Number) - how often a wrong PIN may still be entered
+key-replug-left = { $count ->
+    [one] { $count } attempt is left before the key locks for good.
+   *[other] { $count } attempts are left before the key locks for good.
+}
+
+key-replug-look-up = Not sure of the PIN? Look it up first.
 
 # What went wrong with a passkey or a security key: a title ("key-fault-"),
 # a line that says more, and three things to try, one line each.
@@ -114,6 +201,11 @@ key-fault-full-line = It has no room for another passkey.
 key-fault-timeout-line = Nothing answered before Windows gave up.
 key-fault-pin-wrong-line = The security key refused the PIN.
 key-fault-pin-locked-line = Too many wrong PINs. It takes no more tries.
+# The same where Parties asks the key itself, without a dialog of the system.
+key-fault-timeout-line-own = The key was not touched in time.
+key-fault-unsupported-line-own = It cannot do what Parties needs.
+key-fault-failed-own = The security key did not finish
+
 key-try-windows-app = Passkeys and security keys need the Windows app.
 key-try-this-device = You can keep the key on this device instead.
 key-try-phrase = A recovery phrase backs it up.
@@ -161,6 +253,11 @@ key-try-locks-itself = A key locks itself after too many wrong PINs.
 key-try-unplug = Unplug the key, plug it in and try once more.
 key-try-reset-after = After 8 wrong PINs in a row it has to be reset.
 key-try-reset-erases = A reset erases every passkey on it.
+key-try-no-light = No light? Take it out and put it in again.
+key-try-plug-directly = An adapter or a hub? Plug it in directly.
+key-try-maker-resets = Only the program of its maker can reset it.
+key-try-reset-erases-key = A reset erases your key for Parties from it.
+key-try-reset-erases-all = A reset erases everything that is on it.
 
 # The first of three lines; the other two say more.
 key-try-again = Try again.

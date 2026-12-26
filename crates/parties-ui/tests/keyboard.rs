@@ -14,7 +14,7 @@ use std::{
 use common::{
     Harness,
     audit::{Node, is_in, is_inert, name, nodes, takes_a_value},
-    screens::{LAYERS, Screen, screens, state_of},
+    screens::{Screen, on_top, screens, state_of},
     tree_for,
 };
 use lurq::{
@@ -36,13 +36,6 @@ use parties_ui::{
 /// the pointer: as wide as the design, and the narrowest one, which lays
 /// some views out another way.
 const WINDOWS: [(u32, u32); 2] = [(1440, 1700), (960, 1950)];
-
-/// The layer of [`LAYERS`] that is on top.
-fn on_top(nodes: &[Node]) -> Option<&'static str> {
-    LAYERS
-        .into_iter()
-        .find(|layer| nodes.iter().any(|node| node.id.as_deref() == Some(layer)))
-}
 
 /// The keys that go from one control to another.
 const MOVES: [&str; 5] = ["Tab", "ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft"];
@@ -297,7 +290,8 @@ fn whatever_the_mouse_can_do_the_keyboard_can() {
 
 /// Whatever the keyboard can be on has a name: a text in it, or one that is
 /// said about it ([`lurq`] keeps what is said only for its tools). A field
-/// is not called by what is typed into it.
+/// is not called by what is typed into it. A link in a text holds its words
+/// itself, and its tools call it by them.
 #[cfg(feature = "mcp")]
 #[test]
 fn every_control_has_a_name() {
@@ -311,8 +305,11 @@ fn every_control_has_a_name() {
             if !stops.contains(&node.node) {
                 continue;
             }
-            let says = !matches!(node.tag.as_str(), "Slider" | "TextInput")
-                && common::audit::has_text(&seen, index);
+            let says = match node.tag.as_str() {
+                "Slider" | "TextInput" => false,
+                "Link" => (node.text.as_deref()).is_some_and(|words| !words.trim().is_empty()),
+                _ => common::audit::has_text(&seen, index),
+            };
             let called = node.id.as_deref().is_some_and(|id| {
                 tree.get_element_by_id_mut(id)
                     .and_then(|element| element.description("a11y_name"))

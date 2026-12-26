@@ -59,7 +59,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use parties_audio::device::virtual_device::VirtualBackend;
 use parties_ui::live::authenticator::{
     Answer, AskCredential, Attachment, Authenticator, AuthenticatorError, FakeAuthenticator,
-    FakeCall, Made, NewCredential,
+    FakeCall, KeyTalk, Made, NewCredential,
 };
 use parties_ui::mcp::{HostTool, McpOptions};
 use parties_video::stream_audio::{StreamAudioError, SyntheticStreamAudio, SyntheticTone};
@@ -414,10 +414,10 @@ impl DrivenAuthenticator {
 pub const MAX_KEY_CREDENTIALS: usize = 16;
 
 impl Authenticator for DrivenAuthenticator {
-    fn make(&self, request: &NewCredential) -> Result<Made, AuthenticatorError> {
+    fn make(&self, request: &NewCredential, talk: &KeyTalk) -> Result<Made, AuthenticatorError> {
         // The script is not locked while the fake works: a request that
         // waits (`waits`) is ended by `cancel` from another thread.
-        let made = self.fake.make(request)?;
+        let made = self.fake.make(request, talk)?;
         let roaming = request.attachment == Attachment::CrossPlatform;
         let (id, seed) = {
             let mut script = self.script();
@@ -432,8 +432,8 @@ impl Authenticator for DrivenAuthenticator {
         Ok(Made { credential_id: id })
     }
 
-    fn ask(&self, request: &AskCredential) -> Result<Answer, AuthenticatorError> {
-        self.fake.ask(request)
+    fn ask(&self, request: &AskCredential, talk: &KeyTalk) -> Result<Answer, AuthenticatorError> {
+        self.fake.ask(request, talk)
     }
 
     fn cancel(&self) {
@@ -1204,21 +1204,28 @@ mod tests {
         assert_eq!(state()["window"]["fence"]["refused"], 2);
     }
 
-    /// A request for a passkey, as the window makes it.
-    fn passkey(name: &str) -> NewCredential {
-        NewCredential {
+    /// Makes a passkey, as the window does.
+    fn make(keys: &dyn Authenticator) -> Result<Made, AuthenticatorError> {
+        let passkey = NewCredential {
             attachment: Attachment::Any,
-            user_name: name.to_owned(),
+            user_name: "Mila".to_owned(),
             user_handle: [7; 16],
             exclude: Vec::new(),
-        }
+        };
+        keys.make(&passkey, &KeyTalk::silent())
     }
 
-    fn ask(attachment: Attachment, credential: Option<&[u8]>) -> AskCredential {
-        AskCredential {
+    fn ask(
+        keys: &dyn Authenticator,
+        attachment: Attachment,
+        id: Option<&[u8]>,
+    ) -> Result<Answer, AuthenticatorError> {
+        let credential = id.map(<[u8]>::to_vec);
+        let request = AskCredential {
             attachment,
-            credential: credential.map(<[u8]>::to_vec),
-        }
+            credential,
+        };
+        keys.ask(&request, &KeyTalk::silent())
     }
 
     #[test]
@@ -1233,7 +1240,7 @@ mod tests {
         assert!(std::ptr::addr_eq(Arc::as_ptr(&given), Arc::as_ptr(&own)));
         assert_eq!(state()["authenticator"]["driven"], true);
         // A request the shell makes is answered there, and told.
-        let made = given.make(&passkey("Mila")).expect("made");
+        let made = make(&*given).expect("made");
         let told = state();
         let told = &told["authenticator"];
         assert_eq!(told["credentials"][0]["id"], hex(&made.credential_id));
@@ -1265,10 +1272,9 @@ mod tests {
             DrivenAuthenticator::starting_at(0x21),
         );
         let secret = |authenticator: &DrivenAuthenticator| {
-            let made = authenticator.make(&passkey("Mila")).expect("made");
-            let answer = authenticator
-                .ask(&ask(Attachment::Any, Some(&made.credential_id)))
-                .expect("answered");
+            let made = make(authenticator).expect("made");
+            let answer =
+                ask(authenticator, Attachment::Any, Some(&made.credential_id)).expect("answered");
             (made.credential_id, *answer.prf.expose())
         };
         let (first_id, first_secret) = secret(&first);
@@ -1284,7 +1290,7 @@ mod tests {
         let seed = u8::try_from(first.state()["credentials"][0]["seed"].as_u64().unwrap()).unwrap();
         let other = DrivenAuthenticator::starting_at(0x60);
         other.put(&first_id, seed, false);
-        let answer = other.ask(&ask(Attachment::Any, None)).expect("answered");
+        let answer = ask(&other, Attachment::Any, None).expect("answered");
         assert_eq!(*answer.prf.expose(), first_secret);
     }
 
@@ -1298,32 +1304,29 @@ mod tests {
         // The next request fails as the test said, and the one after works.
         script(&json!({"action": "fail_next", "error": "no_authenticator"})).unwrap();
         assert_eq!(
-            keys.make(&passkey("Mila")).unwrap_err(),
+            make(&*keys).unwrap_err(),
             AuthenticatorError::NoAuthenticator
         );
         script(&json!({"action": "next_seed", "seed": 0x42})).unwrap();
-        let made = keys.make(&passkey("Mila")).expect("made");
+        let made = make(&*keys).expect("made");
         // A failure of the request for the secret only.
         script(&json!({"action": "fail_next_ask", "error": "pin_invalid"})).unwrap();
-        let wanted = ask(Attachment::Any, Some(&made.credential_id));
-        assert_eq!(
-            keys.ask(&wanted).unwrap_err(),
-            AuthenticatorError::PinInvalid
-        );
-        assert!(keys.ask(&wanted).is_ok());
+        let wanted = || ask(&*keys, Attachment::Any, Some(&made.credential_id));
+        assert_eq!(wanted().unwrap_err(), AuthenticatorError::PinInvalid);
+        assert!(wanted().is_ok());
         script(&json!({"action": "fail_next", "error": "too_old", "version": 3})).unwrap();
         assert_eq!(
-            keys.ask(&wanted).unwrap_err(),
+            wanted().unwrap_err(),
             AuthenticatorError::TooOld { version: 3 }
         );
         script(&json!({"action": "fail_next", "error": "failed", "code": 9})).unwrap();
         assert_eq!(
-            keys.ask(&wanted).unwrap_err(),
+            wanted().unwrap_err(),
             AuthenticatorError::Failed { code: 9 }
         );
         // A provider without the PRF.
         script(&json!({"action": "no_prf", "on": true})).unwrap();
-        assert_eq!(keys.ask(&wanted).unwrap_err(), AuthenticatorError::NoPrf);
+        assert_eq!(wanted().unwrap_err(), AuthenticatorError::NoPrf);
         script(&json!({"action": "no_prf", "on": false})).unwrap();
 
         // A hardware key that was made elsewhere, and the user's choice.
@@ -1335,13 +1338,11 @@ mod tests {
             json!({"id": "a1b2", "seed": 7, "roaming": true})
         );
         assert_eq!(told["credentials"][0]["seed"], 0x42);
-        let answer = keys
-            .ask(&ask(Attachment::CrossPlatform, None))
-            .expect("answered");
+        let answer = ask(&*keys, Attachment::CrossPlatform, None).expect("answered");
         assert_eq!(answer.credential_id, [0xa1, 0xb2]);
         script(&json!({"action": "choose", "id": hex(&made.credential_id)})).unwrap();
         assert_eq!(
-            keys.ask(&ask(Attachment::Any, None))
+            ask(&*keys, Attachment::Any, None)
                 .expect("answered")
                 .credential_id,
             made.credential_id
@@ -1349,8 +1350,7 @@ mod tests {
         // Deleted in its provider.
         script(&json!({"action": "delete_credential", "id": "a1b2"})).unwrap();
         assert_eq!(
-            keys.ask(&ask(Attachment::CrossPlatform, Some(&[0xa1, 0xb2])))
-                .unwrap_err(),
+            ask(&*keys, Attachment::CrossPlatform, Some(&[0xa1, 0xb2])).unwrap_err(),
             AuthenticatorError::NoCredential
         );
         assert!(script(&json!({"action": "delete_credential", "id": "a1b2"})).is_err());
@@ -1380,7 +1380,7 @@ mod tests {
         .unwrap();
         let asking = std::thread::spawn({
             let keys = Arc::clone(&keys);
-            move || keys.make(&passkey("Mila"))
+            move || make(&*keys)
         });
         // The state is read while the request waits: nothing is locked.
         while state()["authenticator"]["waiting"] != true {

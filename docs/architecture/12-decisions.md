@@ -538,11 +538,10 @@ change. An existing identity gets a passkey as a second, linked key.
 **Unlocking (decided, Q13):** once per device; after that the key is also in
 the OS keystore, like a software key. Design, platform support and risks in
 [13](13-profiles-access-and-hardware-keys.md) section 7.
-**Open:** the relying-party domain (Q9); a Phase 0 spike must show that the
-derived key is identical across devices.
+**Open:** a Phase 0 spike must show that the derived key is identical across
+devices.
 **As built (2026-12-20):** on Windows through `webauthn.dll`, with the
-relying-party id `parties.internal` until Q9 is answered (a later change
-orphans the credentials made before it). The recovery phrase of such an
+relying-party id `parties.app` (D-50). The recovery phrase of such an
 identity is shown like any other. The spike has not been run: the code was
 written against the header and has not met a real authenticator
 ([13](13-profiles-access-and-hardware-keys.md) section 7.5, "Windows, as
@@ -1114,6 +1113,21 @@ command of `partiesctl`, a rule for who may use it, and an answer for the names 
 **Where:** `former_members` in the database, `parties_proto::names`, `World::former_in_messages` and its neighbours,
 `SessionState::former`.
 
+### D-50 — Passkeys and hardware keys belong to `parties.app`
+**Decided by the owner (2026-12-23), for good:** the relying-party id of every passkey and of every credential on a
+hardware key is `parties.app`. This answers Q9 for the keys.
+
+- **What it means.** An authenticator keeps a credential under this id and uses it for no other. The identity comes from
+  the credential, so another id would be another identity: a change would lock out everybody who has a key made under it.
+- **No fallback.** Credentials made under the placeholder of earlier builds are not asked for and not carried over
+  (D-37). An identity that was made in one is made anew, or comes back from its recovery phrase.
+- **What it asks of the domain.** Nothing for hardware keys, and nothing on Windows. Passkeys through Apple need a file
+  that `parties.app` serves and that names the app ([13](13-profiles-access-and-hardware-keys.md) section 7.5).
+
+**Decided with it, for a Mac:** hardware keys first, asked over USB by dialogs of the client's own, the PIN of a key that has
+none included; passkeys through Apple later.
+**Where:** `parties_identity::passkey::RELYING_PARTY_ID`, the only place the id is written.
+
 ## 2. Questions for the project owner
 
 | # | Question | Why it matters |
@@ -1126,7 +1140,7 @@ command of `partiesctl`, a rule for who may use it, and an answer for the names 
 | Q6 | Is end-to-end media encryption required at launch? | D-11; a large scope change |
 | Q7 | Should the launch client stay connected to several servers at once? | D-14; affects the main navigation design |
 | Q8 | Should the interim hardening of the 1.4 server be done now? | Answered 2026-11-10: yes for the two critical findings (F1, F2), done as protocol 1.5. The rest of [04](04-connection-security.md) section 13 is still open |
-| Q9 | What is the final product name and domain? | Deep-link scheme, landing page, bundle identifiers, and the relying-party id of hardware keys and passkeys (D-26, D-28). On Apple platforms passkeys also need a file served from that domain |
+| Q9 | What is the final product name and domain? | Answered 2026-12-23 for hardware keys and passkeys: their relying-party id is `parties.app`, for good (D-50). On Apple platforms passkeys also need a file served from that domain. Not settled here: deep-link scheme, landing page and bundle identifiers |
 | Q10 | Hardware keys: is FIDO2 acceptable as the mechanism, or must the YubiKey's PIV applet be used? Which platforms must support it at launch? | D-26; the two need different code on every platform |
 | Q11 | Should a hardware key replace the software key, or be required in addition to it? | D-26; decides the recovery story |
 | Q12 | Passkeys: is deriving the key from the passkey acceptable (the key is in the client's memory while unlocked), or must every sign-in be signed inside the passkey, with a system prompt per connection? | Answered 2026-11-11: deriving the key is acceptable (D-28) |

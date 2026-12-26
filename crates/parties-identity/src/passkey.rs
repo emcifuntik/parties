@@ -49,11 +49,10 @@ use crate::phrase::{PhraseV2, RECOVERY_ENTROPY_LEN};
 ///
 /// An authenticator keeps a credential under this id and answers no other,
 /// so the value is part of every identity kept this way: a client with
-/// another id finds none of them. It is provisional until the product has
-/// a domain (question Q9 of `docs/architecture/12-decisions.md`): Apple's
-/// systems accept only a domain the application is associated with, and
-/// `.internal` is reserved for names that are nobody's.
-pub const RELYING_PARTY_ID: &str = "parties.internal";
+/// another id finds none of them. It is the domain of the product and does
+/// not change any more (decision D-50 of `docs/architecture/12-decisions.md`).
+/// Apple's systems accept only a domain the application is associated with.
+pub const RELYING_PARTY_ID: &str = "parties.app";
 
 /// The name of the relying party, as the system's dialogs and a passkey
 /// manager show it.

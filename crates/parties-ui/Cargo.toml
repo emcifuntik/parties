@@ -29,7 +29,6 @@ live = [
     "dep:parties-core",
     "dep:parties-crash",
     "dep:parties-store",
-    "dep:parties-identity",
     "dep:parties-transport",
     "dep:tokio",
     "dep:image",
@@ -83,9 +82,10 @@ parties-core = { path = "../parties-core", optional = true }
 # settings), read for Home and Settings and written when the user changes
 # them.
 parties-store = { path = "../parties-store", optional = true }
-# `live`: a new identity and its recovery phrase, join links and codes, the
-# six words of a server key.
-parties-identity = { path = "../parties-identity", optional = true }
+# What holds the PIN of a security key while it is typed and passed on; and,
+# for `live`, a new identity and its recovery phrase, join links and codes,
+# the six words of a server key.
+parties-identity = { path = "../parties-identity" }
 # The bounds of the wire schema that the views check too (the length of a
 # party's description), the addresses in the text of a message, and, for
 # `live`, its messages: the rows of a session's state and the requests.

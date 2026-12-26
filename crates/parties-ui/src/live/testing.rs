@@ -14,10 +14,13 @@ use parties_perm::Permissions;
 use parties_proto::v2::{self, ChannelKind};
 use parties_store::{PartyAddress, Settings};
 
+use super::effect::{Effect, KeyAsk, KeyOutcome, Outcome};
+use super::route::settle;
 use super::source::{
     ChatData, ClientData, IdentityData, PartyData, PartyRecord, SessionKey, SessionSource, Sources,
     TransferData, VideoData,
 };
+use super::view::ViewState;
 use crate::model::{KeyStorage, PartyIcon};
 
 /// 2026-03-14 12:00:00 UTC, in milliseconds since the Unix epoch.
@@ -380,4 +383,18 @@ pub fn one_party() -> Sources {
 /// The data of the only session of `sources`, to change it.
 pub fn data(sources: &mut Sources) -> &mut PartyData {
     &mut sources.sessions[0].data
+}
+
+/// What a press asks for when it asks a key: `ask`, with the id of the
+/// request that is under way in `view` since.
+pub fn asks(view: &ViewState, ask: KeyAsk) -> Vec<Effect> {
+    let request = view.keys.request().expect("a key is being asked");
+    vec![Effect::AskKey { request, ask }]
+}
+
+/// Something comes of the request that is under way.
+pub fn came(view: &mut ViewState, sources: &Sources, came: KeyOutcome) {
+    let request = view.keys.request().expect("a key is being asked");
+    let more = settle(view, sources, Outcome::Key { request, came }, NOW);
+    assert!(more.is_empty(), "{more:?}");
 }

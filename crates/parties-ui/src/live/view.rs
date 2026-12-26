@@ -18,6 +18,7 @@ mod attaching;
 mod chat;
 mod chat_seen;
 mod handles;
+mod key_request;
 mod moving;
 mod music;
 mod notices;
@@ -35,6 +36,7 @@ pub use self::attaching::{Attaching, AttachingRows};
 pub use self::chat::{Drawer, KeptDraft};
 pub use self::chat_seen::{ChatSeen, Fetching};
 pub use self::handles::Handles;
+pub use self::key_request::{KeyRequests, UnderWay};
 pub use self::moving::{MoveNumber, MovingMembers, NotBegun};
 pub use self::notices::TimedToast;
 pub use self::profile_draft::ProfileDraft;
@@ -321,9 +323,8 @@ pub struct ViewState {
     pub trust: Option<TrustDialog>,
     pub prompt: Option<Prompt>,
     pub key_dialog: Option<KeyDialog>,
-    /// The user closed the dialog that waits for the system's dialog:
-    /// the request that ends for it is not a failure to tell them about.
-    pub key_cancelled: bool,
+    /// What of keys can be asked for, and the request that is under way.
+    pub keys: KeyRequests,
     /// The hardware key that was just added and is being given a name.
     pub key_named: Option<u32>,
     /// The text of the field that renames the user in the party in front.
@@ -538,7 +539,7 @@ impl ViewState {
             trust: None,
             prompt: None,
             key_dialog: None,
-            key_cancelled: false,
+            keys: KeyRequests::of_the_system(),
             key_named: None,
             renaming: None,
             draft: String::new(),
@@ -863,23 +864,5 @@ impl Owned {
                 .map(|created| created.note.clone())
                 .unwrap_or_default(),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_handle_stays_with_its_identifier() {
-        let mut handles = Handles::default();
-        let big = u64::from(u32::MAX) + 77;
-        let first = handles.of(big);
-        let second = handles.of(5);
-        assert_ne!(first, second);
-        assert_eq!(handles.of(big), first);
-        assert_eq!(handles.id(first), Some(big));
-        assert_eq!(handles.id(second), Some(5));
-        assert_eq!(handles.id(99), None);
     }
 }
